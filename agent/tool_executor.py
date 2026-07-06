@@ -92,6 +92,19 @@ def _resolve_concurrent_tool_timeout() -> float | None:
     return value
 
 
+def _should_log_tool_failure_warning(tool_name: str, result: Any) -> bool:
+    """False for expected, model-actionable refusals that should stay out of WARNING logs."""
+    if tool_name != "skill_manage" or not isinstance(result, str):
+        return True
+    try:
+        data = json.loads(result)
+    except Exception:
+        return True
+    if not isinstance(data, dict):
+        return True
+    return not bool(data.get("_read_before_write_required"))
+
+
 def _flush_session_db_after_tool_progress(
     agent,
     messages: list,
@@ -841,6 +854,7 @@ def execute_tool_calls_concurrent(agent, assistant_message, messages: list, effe
             tool_duration = 0.0
         else:
             function_name, function_args, function_result, tool_duration, is_error, blocked, middleware_trace = r
+            should_warn = is_error and _should_log_tool_failure_warning(function_name, function_result)
 
             if not blocked:
                 function_result = agent._append_guardrail_observation(
@@ -853,7 +867,8 @@ def execute_tool_calls_concurrent(agent, assistant_message, messages: list, effe
             if is_error:
                 _err_text = _multimodal_text_summary(function_result)
                 result_preview = _err_text[:200] if len(_err_text) > 200 else _err_text
-                logger.warning("Tool %s returned error (%.2fs): %s", function_name, tool_duration, result_preview)
+                if should_warn:
+                    logger.warning("Tool %s returned error (%.2fs): %s", function_name, tool_duration, result_preview)
 
             # Track file-mutation outcome for the turn-end verifier.
             # `blocked` calls never actually ran — don't let a guardrail
@@ -1485,6 +1500,7 @@ def execute_tool_calls_sequential(agent, assistant_message, messages: list, effe
         # Log tool errors to the persistent error log so [error] tags
         # in the UI always have a corresponding detailed entry on disk.
         _is_error_result, _ = _detect_tool_failure(function_name, function_result)
+        _warn_on_error_result = _should_log_tool_failure_warning(function_name, function_result)
         # The agent-runtime tools above (todo, session_search, memory,
         # context-engine, memory-manager, clarify, delegate_task) are
         # dispatched inline — they never reach handle_function_call, so the
@@ -1517,8 +1533,10 @@ def execute_tool_calls_sequential(agent, assistant_message, messages: list, effe
             result_preview = function_result if agent.verbose_logging else (
                 function_result[:200] if len(function_result) > 200 else function_result
             )
-        if _is_error_result:
+        if _is_error_result and _warn_on_error_result:
             logger.warning("Tool %s returned error (%.2fs): %s", function_name, tool_duration, result_preview)
+        elif _is_error_result:
+            logger.info("tool %s returned expected refusal (%.2fs)", function_name, tool_duration)
         else:
             logger.info("tool %s completed (%.2fs, %d chars)", function_name, tool_duration, _result_len)
 
