@@ -187,8 +187,12 @@ def _check_fn_cached(fn: Callable) -> bool:
             return True
 
         # No recent success (or grace expired) — honor the failure. Log it so
-        # silent tool loss in quiet mode (subagents) is diagnosable.
-        logger.warning(
+        # silent tool loss in quiet mode (subagents) is diagnosable. Some
+        # tools are intentionally hidden until the user attaches an optional
+        # backend (e.g. CDP browser tools); a plain False from those probes is
+        # expected, not a warning-worthy outage.
+        log = logger.debug if getattr(fn, "_quiet_when_unavailable", False) and not raised else logger.warning
+        log(
             "check_fn %s %s; dependent tools will be unavailable this turn",
             getattr(fn, "__qualname__", fn),
             "raised" if raised else "returned False",

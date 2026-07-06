@@ -5,7 +5,12 @@ import threading
 from pathlib import Path
 from unittest.mock import patch
 
-from tools.registry import ToolRegistry, _module_registers_tools, discover_builtin_tools
+from tools.registry import (
+    ToolRegistry,
+    _module_registers_tools,
+    discover_builtin_tools,
+    invalidate_check_fn_cache,
+)
 
 
 def _dummy_handler(args, **kwargs):
@@ -110,6 +115,28 @@ class TestGetDefinitions:
         defs = reg.get_definitions({"first", "second"})
         assert len(defs) == 2
         assert calls["count"] == 1
+
+    def test_quiet_unavailable_check_fn_skips_warning(self, caplog):
+        invalidate_check_fn_cache()
+        reg = ToolRegistry()
+
+        def optional_backend_missing():
+            return False
+
+        setattr(optional_backend_missing, "_quiet_when_unavailable", True)
+
+        reg.register(
+            name="optional",
+            toolset="optional",
+            schema=_make_schema("optional"),
+            handler=_dummy_handler,
+            check_fn=optional_backend_missing,
+        )
+
+        with caplog.at_level("WARNING", logger="tools.registry"):
+            assert reg.get_definitions({"optional"}) == []
+
+        assert "dependent tools will be unavailable" not in caplog.text
 
 
 class TestUnknownToolDispatch:

@@ -567,6 +567,9 @@ def _browser_cdp_check() -> bool:
     return bool(_get_cdp_override())
 
 
+_browser_cdp_check._quiet_when_unavailable = True  # type: ignore[attr-defined]
+
+
 registry.register(
     name="browser_cdp",
     toolset="browser-cdp",

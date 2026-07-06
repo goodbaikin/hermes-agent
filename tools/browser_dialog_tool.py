@@ -133,6 +133,9 @@ def _browser_dialog_check() -> bool:
     return _browser_cdp_check()
 
 
+_browser_dialog_check._quiet_when_unavailable = True  # type: ignore[attr-defined]
+
+
 registry.register(
     name="browser_dialog",
     toolset="browser-cdp",
