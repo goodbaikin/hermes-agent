@@ -423,6 +423,70 @@ class TestAdapterInit:
         assert captured["api_key"] == "codex-key"
         assert captured["api_mode"] == "codex_responses"
 
+    def test_create_agent_uses_session_reasoning_override(self, monkeypatch):
+        captured = {}
+
+        class FakeAgent:
+            def __init__(self, **kwargs):
+                captured.update(kwargs)
+
+        session_db = MagicMock()
+        session_db.get_session.return_value = {
+            "id": "sess-codex",
+            "model": "gpt-5.6-sol",
+            "model_config": json.dumps({
+                "model": "gpt-5.6-sol",
+                "provider": "openai-codex",
+                "api_mode": "codex_responses",
+                "reasoning_config": {"enabled": True, "effort": "high"},
+            }),
+        }
+
+        monkeypatch.setattr("run_agent.AIAgent", FakeAgent)
+        monkeypatch.setattr(
+            "gateway.run._resolve_runtime_agent_kwargs",
+            lambda: {
+                "provider": "openai-codex",
+                "base_url": "https://chatgpt.com/backend-api/codex",
+                "api_mode": "codex_responses",
+            },
+        )
+        monkeypatch.setattr("gateway.run._resolve_gateway_model", lambda: "gpt-5.6-sol")
+        monkeypatch.setattr("gateway.run._load_gateway_config", lambda: {})
+        monkeypatch.setattr(
+            "gateway.run.GatewayRunner._load_reasoning_config",
+            staticmethod(lambda: {"enabled": True, "effort": "medium"}),
+        )
+        monkeypatch.setattr("gateway.run.GatewayRunner._load_fallback_model", staticmethod(lambda: None))
+        monkeypatch.setattr("hermes_cli.tools_config._get_platform_tools", lambda *_: set())
+        monkeypatch.setattr(
+            "hermes_cli.runtime_provider.resolve_runtime_provider",
+            lambda **_: {
+                "provider": "openai-codex",
+                "base_url": "https://chatgpt.com/backend-api/codex",
+                "api_mode": "codex_responses",
+                "args": [],
+            },
+        )
+
+        adapter = StandaloneAPIServer(PlatformConfig(enabled=True))
+        adapter._session_db = session_db
+
+        adapter._create_agent(session_id="sess-codex")
+
+        assert captured["reasoning_config"] == {"enabled": True, "effort": "high"}
+
+    def test_session_model_config_keeps_reasoning_override(self):
+        from api_server.handlers.sessions import _clean_model_config
+
+        cleaned = _clean_model_config({
+            "model": "gpt-5.6-sol",
+            "provider": "openai-codex",
+            "reasoning_config": {"enabled": True, "effort": "xhigh"},
+        })
+
+        assert cleaned["reasoning_config"] == {"enabled": True, "effort": "xhigh"}
+
     def test_create_agent_refreshes_max_iterations_from_runtime_config(self, monkeypatch):
         captured = {}
 
