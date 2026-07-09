@@ -51,13 +51,26 @@ def _normalize_session_record(record: Dict[str, Any]) -> Optional[Dict[str, Any]
     }
 
 
+def _clean_reasoning_config(value: Any) -> Optional[Dict[str, Any]]:
+    if not isinstance(value, dict):
+        return None
+    if value.get("enabled") is False:
+        return {"enabled": False}
+    from hermes_constants import parse_reasoning_effort
+    return parse_reasoning_effort(str(value.get("effort") or ""))
+
+
 def _clean_model_config(config: Dict[str, Any]) -> Dict[str, Any]:
     allowed = ("model", "provider", "base_url", "api_mode", "provider_label", "resolved_via_alias")
-    return {
+    cleaned: Dict[str, Any] = {
         key: str(config.get(key) or "").strip()
         for key in allowed
         if str(config.get(key) or "").strip()
     }
+    reasoning = _clean_reasoning_config(config.get("reasoning_config"))
+    if reasoning is not None:
+        cleaned["reasoning_config"] = reasoning
+    return cleaned
 
 
 def _query_bool(value: Any) -> bool:
@@ -100,13 +113,23 @@ def _resolve_session_model_config(body: Dict[str, Any], current_session: Optiona
     if body.get("model_config") is None and "model_config" in body:
         return None, None, None
 
+    session_cfg = _parse_model_config((current_session or {}).get("model_config"))
+    raw_reasoning = (
+        body.get("reasoning_config")
+        if "reasoning_config" in body
+        else raw_cfg.get("reasoning_config", session_cfg.get("reasoning_config"))
+    )
+    reasoning_config = _clean_reasoning_config(raw_reasoning)
+    if raw_reasoning is not None and reasoning_config is None:
+        return None, None, "invalid reasoning_config"
+
     model = str(body.get("model") or raw_cfg.get("model") or "").strip()
     provider = str(body.get("provider") or raw_cfg.get("provider") or "").strip()
     base_url = str(body.get("base_url") or raw_cfg.get("base_url") or "").strip()
     api_mode = str(body.get("api_mode") or raw_cfg.get("api_mode") or "").strip()
 
-    if not (model or provider or base_url or api_mode):
-        return None, None, "model or provider required"
+    if not (model or provider or base_url or api_mode or reasoning_config):
+        return None, None, "model, provider, or reasoning_config required"
 
     try:
         from api_server.handlers.config import _current_model_settings
@@ -118,7 +141,6 @@ def _resolve_session_model_config(body: Dict[str, Any], current_session: Optiona
         current_model = str(current.get("model") or "").strip()
         current_provider = str(current.get("provider") or "").strip()
         current_base_url = str(current.get("base_url") or "").strip()
-        session_cfg = _parse_model_config((current_session or {}).get("model_config"))
         if session_cfg.get("model"):
             current_model = str(session_cfg.get("model") or "").strip()
         if session_cfg.get("provider"):
@@ -149,6 +171,8 @@ def _resolve_session_model_config(body: Dict[str, Any], current_session: Optiona
                 resolved["base_url"] = base_url
             if api_mode:
                 resolved["api_mode"] = api_mode
+            if reasoning_config is not None:
+                resolved["reasoning_config"] = reasoning_config
             return resolved.get("model"), resolved, None
     except Exception as exc:
         logger.debug("Session model switch resolution failed; falling back to runtime provider: %s", exc, exc_info=True)
@@ -179,6 +203,8 @@ def _resolve_session_model_config(body: Dict[str, Any], current_session: Optiona
         })
         if not resolved.get("model"):
             return None, None, "model required"
+        if reasoning_config is not None:
+            resolved["reasoning_config"] = reasoning_config
         return resolved.get("model"), resolved, None
     except Exception as exc:
         return None, None, f"Could not resolve session model: {exc}"
@@ -259,7 +285,7 @@ async def handle_create_session(request: web.Request, *, check_auth, ensure_sess
         model = str(body.get("model") or "").strip() or None
         model_config = None
         has_model_override = bool(model) or any(
-            key in body for key in ("model_config", "provider", "base_url", "api_mode")
+            key in body for key in ("model_config", "provider", "base_url", "api_mode", "reasoning_config")
         )
         if has_model_override:
             resolved_model, resolved_config, err = _resolve_session_model_config(body)
@@ -332,7 +358,7 @@ async def handle_update_session(request: web.Request, *, check_auth, ensure_sess
             ok = (db._execute_write(_do_profile) or 0) > 0
             if not ok:
                 return web.json_response({"error": "Session not found"}, status=404)
-        if any(key in body for key in ("model", "model_config", "provider", "base_url", "api_mode")):
+        if any(key in body for key in ("model", "model_config", "provider", "base_url", "api_mode", "reasoning_config")):
             current = db.get_session(resolved)
             if current is None:
                 return web.json_response({"error": "Session not found"}, status=404)

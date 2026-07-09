@@ -1767,25 +1767,6 @@ class SessionDB:
             )
         self._execute_write(_do)
 
-    def update_session_model(
-        self,
-        session_id: str,
-        model: Optional[str] = None,
-        model_config: Optional[Dict[str, Any]] = None,
-    ) -> bool:
-        """Set or clear a session-scoped model override."""
-        config_json = json.dumps(model_config) if model_config else None
-
-        def _do(conn):
-            cursor = conn.execute(
-                "UPDATE sessions SET model = ?, model_config = ? WHERE id = ?",
-                (model, config_json, session_id),
-            )
-            return cursor.rowcount
-
-        rowcount = self._execute_write(_do)
-        return rowcount > 0
-
     def reopen_session(self, session_id: str) -> None:
         """Clear ended_at/end_reason so a session can be resumed."""
         def _do(conn):
@@ -2118,19 +2099,25 @@ class SessionDB:
             )
         self._execute_write(_do)
 
-    def update_session_model(self, session_id: str, model: str) -> None:
-        """Update the model for a session after a mid-session switch.
+    def update_session_model(
+        self,
+        session_id: str,
+        model: Optional[str],
+        *model_config: Optional[Dict[str, Any]],
+    ) -> bool:
+        """Update the model, and optionally set or clear its session override."""
+        if model_config:
+            config_json = json.dumps(model_config[0]) if model_config[0] else None
+            sql = "UPDATE sessions SET model = ?, model_config = ? WHERE id = ?"
+            params = (model, config_json, session_id)
+        else:
+            sql = "UPDATE sessions SET model = ? WHERE id = ?"
+            params = (model, session_id)
 
-        Unlike ``update_token_counts`` which uses ``COALESCE(model, ?)``
-        (only filling in NULL), this unconditionally sets the model column
-        so that the dashboard reflects the user's latest /model choice.
-        """
         def _do(conn):
-            conn.execute(
-                "UPDATE sessions SET model = ? WHERE id = ?",
-                (model, session_id),
-            )
-        self._execute_write(_do)
+            return conn.execute(sql, params).rowcount
+
+        return (self._execute_write(_do) or 0) > 0
 
     def update_session_billing_route(
         self,

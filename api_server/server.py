@@ -530,7 +530,13 @@ class StandaloneAPIServer:
             except Exception:
                 pass
 
-    def _agent_cache_signature(self, model: str, runtime_kwargs: Dict[str, Any], profile: Optional[str]) -> tuple:
+    def _agent_cache_signature(
+        self,
+        model: str,
+        runtime_kwargs: Dict[str, Any],
+        profile: Optional[str],
+        reasoning_config: Optional[Dict[str, Any]] = None,
+    ) -> tuple:
         """Build a non-secret signature for deciding whether a cached agent is reusable."""
         return (
             model or "",
@@ -540,6 +546,7 @@ class StandaloneAPIServer:
             runtime_kwargs.get("command") or "",
             tuple(runtime_kwargs.get("args") or []),
             profile or "",
+            json.dumps(reasoning_config or {}, sort_keys=True),
         )
 
     @staticmethod
@@ -644,10 +651,18 @@ class StandaloneAPIServer:
             if override:
                 model = override.pop("model", model) or model
                 runtime_kwargs.update(override)
+            session_model_config = self._parse_session_model_config(
+                session.get("model_config") if session else None
+            )
+            session_reasoning = session_model_config.get("reasoning_config")
+            if isinstance(session_reasoning, dict):
+                reasoning_config = dict(session_reasoning)
         except Exception as exc:
             logger.warning("Failed to resolve session model override for %s: %s", session_id, exc)
 
-        cache_signature = self._agent_cache_signature(model, runtime_kwargs, profile)
+        cache_signature = self._agent_cache_signature(
+            model, runtime_kwargs, profile, reasoning_config
+        )
 
         # Return cached agent for this session if available and config matches.
         if session_id:
