@@ -1606,6 +1606,8 @@ _CODEX_OAUTH_CONTEXT_FALLBACK: Dict[str, int] = {
     "gpt-5.3-codex-spark": 128_000,
     "gpt-5.2-codex": 272_000,
     "gpt-5.4-mini": 272_000,
+    # GPT-5.6 Codex variants advertise a 372K usable window.
+    "gpt-5.6": 372_000,
     "gpt-5.5": 272_000,
     # Codex OAuth now advertises gpt-5.4 with max_context_window=1,000,000.
     # Keep the fallback aligned so display / cache paths do not regress to the
@@ -1888,18 +1890,25 @@ def get_model_context_length(
                     model, base_url, f"{cached:,}",
                 )
                 _invalidate_cached_context_length(model, base_url)
-            elif provider == "openai-codex" and cached >= 400_000:
+            elif provider == "openai-codex":
                 fallback_codex_ctx = _resolve_codex_oauth_context_length(
                     model, access_token=""
                 )
-                if fallback_codex_ctx and cached == fallback_codex_ctx:
+                if fallback_codex_ctx and cached != fallback_codex_ctx:
+                    logger.info(
+                        "Dropping stale Codex cache entry %s@%s -> %s; expected %s from fallback",
+                        model, base_url, f"{cached:,}", f"{fallback_codex_ctx:,}",
+                    )
+                    _invalidate_cached_context_length(model, base_url)
+                elif fallback_codex_ctx or cached < 400_000:
                     return cached
-                logger.info(
-                    "Dropping stale Codex cache entry %s@%s -> %s (pre-fix value); "
-                    "re-resolving via fallback/live probe if possible",
-                    model, base_url, f"{cached:,}",
-                )
-                _invalidate_cached_context_length(model, base_url)
+                else:
+                    logger.info(
+                        "Dropping stale Codex cache entry %s@%s -> %s (pre-fix value); "
+                        "re-resolving via fallback/live probe if possible",
+                        model, base_url, f"{cached:,}",
+                    )
+                    _invalidate_cached_context_length(model, base_url)
             # Invalidate stale 32k cache entries for Kimi-family models.
             elif cached <= 32768 and _model_name_suggests_kimi(model):
                 logger.info(

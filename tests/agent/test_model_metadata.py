@@ -326,6 +326,9 @@ class TestCodexOAuthContextLength:
         from agent.model_metadata import get_model_context_length
 
         expected = {
+            "gpt-5.6-sol": 372_000,
+            "gpt-5.6-terra": 372_000,
+            "gpt-5.6-luna": 372_000,
             "gpt-5.5": 272_000,
             "gpt-5.4": 1_000_000,
             "gpt-5.4-mini": 272_000,
@@ -576,6 +579,28 @@ class TestCodexOAuthContextLength:
             )
         assert ctx_55 == 272_000
         assert ctx_54 == 1_000_000
+        mock_get.assert_not_called()
+
+    def test_stale_codex_56_cache_is_replaced_by_fallback_without_token(self, tmp_path, monkeypatch):
+        """GPT-5.6's older 272K cache must not mask its 372K fallback."""
+        from agent import model_metadata as mm
+        import yaml as _yaml
+
+        cache_file = tmp_path / "context_length_cache.yaml"
+        monkeypatch.setattr(mm, "_get_context_cache_path", lambda: cache_file)
+        base_url = "https://chatgpt.com/backend-api/codex"
+        stale_key = f"gpt-5.6-sol@{base_url}"
+        cache_file.write_text(_yaml.dump({"context_lengths": {stale_key: 272_000}}))
+
+        with patch("agent.model_metadata.requests.get") as mock_get:
+            ctx = mm.get_model_context_length(
+                model="gpt-5.6-sol",
+                base_url=base_url,
+                api_key="",
+                provider="openai-codex",
+            )
+
+        assert ctx == 372_000
         mock_get.assert_not_called()
 
     def test_stale_invalidation_scoped_to_codex_provider(self, tmp_path, monkeypatch):
