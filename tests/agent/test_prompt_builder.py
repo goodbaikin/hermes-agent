@@ -26,6 +26,7 @@ from agent.prompt_builder import (
     drain_truncation_warnings,
     TOOL_USE_ENFORCEMENT_GUIDANCE,
     TOOL_USE_ENFORCEMENT_MODELS,
+    TASK_COMPLETION_GUIDANCE,
     OPENAI_MODEL_EXECUTION_GUIDANCE,
     PARALLEL_TOOL_CALL_GUIDANCE,
     GOOGLE_MODEL_OPERATIONAL_GUIDANCE,
@@ -414,6 +415,21 @@ class TestBuildSkillsSystemPrompt:
         assert "python-debug" in result
         assert "Debug Python scripts" in result
         assert "available_skills" in result
+
+    def test_loading_policy_requires_a_direct_material_match(self, monkeypatch, tmp_path):
+        monkeypatch.setenv("HERMES_HOME", str(tmp_path))
+        skill_dir = tmp_path / "skills" / "coding" / "python-debug"
+        skill_dir.mkdir(parents=True)
+        (skill_dir / "SKILL.md").write_text(
+            "---\nname: python-debug\ndescription: Debug Python scripts\n---\n"
+        )
+        result = build_skills_system_prompt()
+        lowered = result.lower()
+        assert "directly matches" in lowered
+        assert "materially affect" in lowered
+        assert "skills_list(query=..., limit=10)" in result
+        assert "even partially relevant" not in lowered
+        assert "context you don't need" not in lowered
 
     def test_deduplicates_skills(self, monkeypatch, tmp_path):
         monkeypatch.setenv("HERMES_HOME", str(tmp_path))
@@ -1564,38 +1580,58 @@ class TestToolUseEnforcementGuidance:
 
 
 class TestOpenAIModelExecutionGuidance:
-    """Tests for GPT/Codex-specific execution discipline guidance."""
+    """Tests for the compact GPT/Codex live-grounding supplement."""
 
-    def test_guidance_covers_tool_persistence(self):
+    def test_guidance_retries_partial_tool_results(self):
         text = OPENAI_MODEL_EXECUTION_GUIDANCE.lower()
-        assert "tool_persistence" in text
         assert "retry" in text
         assert "empty" in text or "partial" in text
 
-    def test_guidance_covers_prerequisite_checks(self):
+    def test_guidance_requires_live_lookup_for_volatile_facts(self):
         text = OPENAI_MODEL_EXECUTION_GUIDANCE.lower()
-        assert "prerequisite" in text
-        assert "dependency" in text
-
-    def test_guidance_covers_verification(self):
-        text = OPENAI_MODEL_EXECUTION_GUIDANCE.lower()
-        assert "verification" in text or "verify" in text
-        assert "correctness" in text
+        assert "current" in text
+        assert "system state" in text
+        assert "git" in text
 
     def test_guidance_covers_missing_context(self):
         text = OPENAI_MODEL_EXECUTION_GUIDANCE.lower()
-        assert "missing_context" in text or "missing context" in text
-        assert "hallucinate" in text or "guess" in text
+        assert "missing" in text
+        assert "guess" in text
 
-    def test_guidance_uses_xml_tags(self):
-        assert "<tool_persistence>" in OPENAI_MODEL_EXECUTION_GUIDANCE
-        assert "</tool_persistence>" in OPENAI_MODEL_EXECUTION_GUIDANCE
-        assert "<verification>" in OPENAI_MODEL_EXECUTION_GUIDANCE
-        assert "</verification>" in OPENAI_MODEL_EXECUTION_GUIDANCE
-
-    def test_guidance_is_string(self):
+    def test_guidance_stays_compact(self):
         assert isinstance(OPENAI_MODEL_EXECUTION_GUIDANCE, str)
-        assert len(OPENAI_MODEL_EXECUTION_GUIDANCE) > 100
+        assert 100 < len(OPENAI_MODEL_EXECUTION_GUIDANCE) < 1400
+
+
+class TestExecutionPolicyGuidance:
+    def test_review_does_not_authorize_changes(self):
+        text = TASK_COMPLETION_GUIDANCE.lower()
+        assert "review" in text or "diagnos" in text
+        assert "do not modify" in text
+
+    def test_local_in_scope_work_does_not_require_confirmation(self):
+        text = TASK_COMPLETION_GUIDANCE.lower()
+        assert "local" in text
+        assert "without confirmation" in text
+
+    def test_external_or_destructive_actions_require_confirmation(self):
+        text = TASK_COMPLETION_GUIDANCE.lower()
+        assert "external" in text
+        assert "destructive" in text
+        assert "confirm" in text
+
+    def test_no_fabricated_results(self):
+        text = TASK_COMPLETION_GUIDANCE.lower()
+        assert "fabricat" in text or "invent" in text
+
+    def test_combined_execution_guidance_stays_small(self):
+        combined = (
+            TASK_COMPLETION_GUIDANCE
+            + TOOL_USE_ENFORCEMENT_GUIDANCE
+            + OPENAI_MODEL_EXECUTION_GUIDANCE
+            + PARALLEL_TOOL_CALL_GUIDANCE
+        )
+        assert len(combined) < 3200
 
 
 class TestParallelToolCallGuidance:

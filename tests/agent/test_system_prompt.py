@@ -3,7 +3,10 @@
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from agent.system_prompt import build_system_prompt_parts
+from agent.system_prompt import (
+    _configured_compact_skill_categories,
+    build_system_prompt_parts,
+)
 
 
 def _make_agent(**overrides):
@@ -43,6 +46,32 @@ def _captured_context_cwd(agent):
     ):
         build_system_prompt_parts(agent)
     return captured["cwd"]
+
+
+class TestConfiguredCompactSkillCategories:
+    def test_reads_and_normalizes_explicit_categories(self):
+        config = {
+            "skills": {
+                "compact_categories": ["mlops", " creative-archive ", "", 3]
+            }
+        }
+        with patch("hermes_cli.config.load_config", return_value=config):
+            assert _configured_compact_skill_categories() == frozenset(
+                {"mlops", "creative-archive"}
+            )
+
+    def test_accepts_comma_separated_cli_value(self):
+        config = {
+            "skills": {"compact_categories": "mlops, creative-archive, research"}
+        }
+        with patch("hermes_cli.config.load_config", return_value=config):
+            assert _configured_compact_skill_categories() == frozenset(
+                {"mlops", "creative-archive", "research"}
+            )
+
+    def test_missing_or_invalid_config_is_empty(self):
+        with patch("hermes_cli.config.load_config", return_value={"skills": {}}):
+            assert _configured_compact_skill_categories() == frozenset()
 
 
 class TestContextFileCwd:

@@ -110,6 +110,25 @@ def _resolve_platform_hint(agent: Any, platform_key: str, default_hint: str) -> 
     return base
 
 
+def _configured_compact_skill_categories() -> frozenset[str]:
+    """Return explicitly configured skill categories rendered as names-only."""
+    try:
+        from hermes_cli.config import load_config
+
+        raw = (load_config().get("skills", {}) or {}).get("compact_categories", [])
+    except Exception:
+        return frozenset()
+    if isinstance(raw, str):
+        raw = raw.split(",")
+    if not isinstance(raw, (list, tuple, set)):
+        return frozenset()
+    return frozenset(
+        value.strip()
+        for value in raw
+        if isinstance(value, str) and value.strip()
+    )
+
+
 def build_system_prompt_parts(agent: Any, system_message: Optional[str] = None) -> Dict[str, str]:
     """Assemble the system prompt as three ordered parts.
 
@@ -278,7 +297,10 @@ def build_system_prompt_parts(agent: Any, system_message: Optional[str] = None) 
                 platform=agent.platform, cwd=resolve_context_cwd()
             )
         except Exception:
-            _compact_cats = frozenset()
+            pass
+        _compact_cats = frozenset(
+            set(_compact_cats) | set(_configured_compact_skill_categories())
+        )
         skills_prompt = _r.build_skills_system_prompt(
             available_tools=agent.valid_tool_names,
             available_toolsets=avail_toolsets,
