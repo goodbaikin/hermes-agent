@@ -686,15 +686,22 @@ def _sort_skills(skills: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     return sorted(skills, key=lambda s: (s.get("category") or "", s["name"]))
 
 
-def skills_list(category: str = None, task_id: str = None) -> str:
+def skills_list(
+    category: Optional[str] = None,
+    query: Optional[str] = None,
+    limit: Optional[int] = None,
+    task_id: Optional[str] = None,
+) -> str:
     """
-    List all available skills (progressive disclosure tier 1 - minimal metadata).
+    List available skills using progressive disclosure metadata.
 
-    Returns only name + description to minimize token usage. Use skill_view() to
-    load full content, tags, related files, etc.
+    Returns name, description, and category. ``query`` searches those fields and
+    ranks direct name matches first; use skill_view() to load full content.
 
     Args:
-        category: Optional category filter (e.g., "mlops")
+        category: Optional exact category filter (e.g., "mlops")
+        query: Optional whitespace-separated search terms
+        limit: Optional result cap (1..50; defaults to 10 for searches)
         task_id: Optional task identifier used to probe the active backend
 
     Returns:
@@ -727,16 +734,59 @@ def skills_list(category: str = None, task_id: str = None) -> str:
                 ensure_ascii=False,
             )
 
-        # Filter by category if specified
+        # Filter by category if specified.
         if category:
             all_skills = [s for s in all_skills if s.get("category") == category]
 
-        # Sort by category then name
-        all_skills = _sort_skills(all_skills)
+        # Keyword search is intentionally simple and deterministic. Every term
+        # must appear in name, description, or category; direct name matches rank
+        # first so a compact system index can defer descriptions to this tool.
+        search_query = str(query or "").strip().casefold()
+        if search_query:
+            terms = re.findall(r"[\w.-]+", search_query)
+            ranked = []
+            for skill in all_skills:
+                name = str(skill.get("name") or "").casefold()
+                description = str(skill.get("description") or "").casefold()
+                skill_category = str(skill.get("category") or "").casefold()
+                haystack = f"{name} {description} {skill_category}"
+                if terms and not all(term in haystack for term in terms):
+                    continue
+                score = (
+                    (100 if search_query == name else 0)
+                    + (50 if search_query in name else 0)
+                    + sum(10 for term in terms if term in name)
+                    + sum(3 for term in terms if term in description)
+                    + sum(1 for term in terms if term in skill_category)
+                )
+                ranked.append((score, skill))
+            ranked.sort(
+                key=lambda item: (
+                    -item[0],
+                    item[1].get("category") or "",
+                    item[1]["name"],
+                )
+            )
+            all_skills = [skill for _, skill in ranked]
+        else:
+            all_skills = _sort_skills(all_skills)
 
-        # Extract unique categories
+        total_matches = len(all_skills)
+        if limit is not None or search_query:
+            try:
+                result_limit = int(limit) if limit is not None else 10
+            except (TypeError, ValueError):
+                result_limit = 10
+            all_skills = all_skills[: max(1, min(50, result_limit))]
+
+        # Extract unique categories from returned results.
         categories = sorted(
-            {s.get("category") for s in all_skills if s.get("category")}
+            {
+                str(category_name)
+                for skill in all_skills
+                if isinstance((category_name := skill.get("category")), str)
+                and category_name
+            }
         )
 
         return json.dumps(
@@ -745,6 +795,8 @@ def skills_list(category: str = None, task_id: str = None) -> str:
                 "skills": all_skills,
                 "categories": categories,
                 "count": len(all_skills),
+                "total_matches": total_matches,
+                "query": query or "",
                 "hint": "Use skill_view(name) to see full content, tags, and linked files",
             },
             ensure_ascii=False,
@@ -1585,14 +1637,24 @@ if __name__ == "__main__":
 
 SKILLS_LIST_SCHEMA = {
     "name": "skills_list",
-    "description": "List available skills (name + description). Use skill_view(name) to load full content.",
+    "description": "Search or list available skills (name + description). Use skill_view(name) to load full content.",
     "parameters": {
         "type": "object",
         "properties": {
             "category": {
                 "type": "string",
-                "description": "Optional category filter to narrow results",
-            }
+                "description": "Optional exact category filter",
+            },
+            "query": {
+                "type": "string",
+                "description": "Optional keywords matched against skill name, description, and category",
+            },
+            "limit": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 50,
+                "description": "Maximum results; defaults to 10 when query is used",
+            },
         },
         "required": [],
     },
@@ -1622,7 +1684,10 @@ registry.register(
     toolset="skills",
     schema=SKILLS_LIST_SCHEMA,
     handler=lambda args, **kw: skills_list(
-        category=args.get("category"), task_id=kw.get("task_id")
+        category=args.get("category"),
+        query=args.get("query"),
+        limit=args.get("limit"),
+        task_id=kw.get("task_id"),
     ),
     check_fn=check_skills_requirements,
     emoji="📚",

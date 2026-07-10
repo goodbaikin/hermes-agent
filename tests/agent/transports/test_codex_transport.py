@@ -75,6 +75,65 @@ class TestCodexBuildKwargs:
         )
         assert kw.get("reasoning", {}).get("effort") == "high"
 
+    def test_gpt56_public_responses_supports_mode_and_persisted_context(self, transport):
+        messages = [{"role": "user", "content": "Hi"}]
+        kw = transport.build_kwargs(
+            model="gpt-5.6",
+            messages=messages,
+            tools=[],
+            provider="openai",
+            base_url_hostname="api.openai.com",
+            reasoning_config={
+                "effort": "max",
+                "mode": "pro",
+                "context": "all_turns",
+            },
+        )
+        assert kw["reasoning"] == {
+            "effort": "max",
+            "summary": "auto",
+            "mode": "pro",
+            "context": "all_turns",
+        }
+
+    def test_codex_backend_clamps_public_only_max_effort(self, transport):
+        messages = [{"role": "user", "content": "Hi"}]
+        kw = transport.build_kwargs(
+            model="gpt-5.6-sol",
+            messages=messages,
+            tools=[],
+            provider="openai-codex",
+            base_url_hostname="chatgpt.com",
+            is_codex_backend=True,
+            reasoning_config={"effort": "max"},
+        )
+        assert kw["reasoning"] == {"effort": "xhigh", "summary": "auto"}
+
+    @pytest.mark.parametrize(
+        "model,is_codex_backend",
+        [("gpt-5.5", False), ("gpt-5.6", True)],
+    )
+    def test_public_api_only_reasoning_options_are_stripped_elsewhere(
+        self, transport, model, is_codex_backend
+    ):
+        messages = [{"role": "user", "content": "Hi"}]
+        kw = transport.build_kwargs(
+            model=model,
+            messages=messages,
+            tools=[],
+            provider="openai-codex" if is_codex_backend else "openai",
+            base_url_hostname=(
+                "chatgpt.com" if is_codex_backend else "api.openai.com"
+            ),
+            is_codex_backend=is_codex_backend,
+            reasoning_config={
+                "effort": "high",
+                "mode": "pro",
+                "context": "all_turns",
+            },
+        )
+        assert kw["reasoning"] == {"effort": "high", "summary": "auto"}
+
     def test_reasoning_disabled(self, transport):
         messages = [{"role": "user", "content": "Hi"}]
         kw = transport.build_kwargs(
@@ -288,6 +347,17 @@ class TestCodexBuildKwargs:
         # tests/run_agent/test_codex_xai_oauth_recovery.py for the
         # full history.
         assert "reasoning.encrypted_content" in kw.get("include", [])
+
+    def test_xai_max_effort_clamped_to_high(self, transport):
+        messages = [{"role": "user", "content": "Hi"}]
+        kw = transport.build_kwargs(
+            model="grok-4.3",
+            messages=messages,
+            tools=[],
+            is_xai_responses=True,
+            reasoning_config={"effort": "max"},
+        )
+        assert kw.get("reasoning") == {"effort": "high"}
 
     def test_xai_injects_native_web_search_when_client_web_search_present(self, transport):
         """xAI path swaps a client-side ``web_search`` function for xAI's

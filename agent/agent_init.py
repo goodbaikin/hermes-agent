@@ -239,6 +239,62 @@ def _merge_custom_provider_extra_body(agent, custom_providers: List[Dict[str, An
     agent.request_overrides = overrides
 
 
+def _apply_gpt56_response_options(
+    agent,
+    config: Optional[Dict[str, Any]] = None,
+) -> None:
+    """Apply public OpenAI Responses-only GPT-5.6 request options.
+
+    The ChatGPT Codex backend and OpenAI-compatible relays do not necessarily
+    accept public API fields on the same schedule, so they are intentionally
+    excluded. ``text`` is carried through ``extra_body`` to avoid coupling to a
+    particular OpenAI SDK's top-level keyword signature.
+    """
+    model = str(getattr(agent, "model", "") or "").strip().lower()
+    api_mode = str(getattr(agent, "api_mode", "") or "").strip().lower()
+    provider = str(getattr(agent, "provider", "") or "").strip().lower()
+    base_url = str(getattr(agent, "base_url", "") or "").strip()
+    hostname = (urlparse(base_url).hostname or "").lower()
+    is_public_openai = hostname == "api.openai.com" or (
+        provider == "openai" and not hostname
+    )
+    if "gpt-5.6" not in model or api_mode != "codex_responses" or not is_public_openai:
+        return
+
+    if config is None:
+        try:
+            from hermes_cli.config import load_config
+
+            config = load_config()
+        except Exception:
+            config = {}
+    agent_config = (config or {}).get("agent", {}) or {}
+    if not isinstance(agent_config, dict):
+        return
+
+    mode = str(agent_config.get("reasoning_mode") or "").strip().lower()
+    context = str(agent_config.get("reasoning_context") or "").strip().lower()
+    verbosity = str(agent_config.get("text_verbosity") or "").strip().lower()
+
+    reasoning = dict(getattr(agent, "reasoning_config", {}) or {})
+    if reasoning.get("enabled") is not False:
+        if mode in {"standard", "pro"}:
+            reasoning.setdefault("mode", mode)
+        if context in {"auto", "all_turns", "current_turn"}:
+            reasoning.setdefault("context", context)
+        if reasoning:
+            agent.reasoning_config = reasoning
+
+    if verbosity in {"low", "medium", "high"}:
+        overrides = dict(getattr(agent, "request_overrides", {}) or {})
+        extra_body = dict(overrides.get("extra_body") or {})
+        text_options = dict(extra_body.get("text") or {})
+        text_options.setdefault("verbosity", verbosity)
+        extra_body["text"] = text_options
+        overrides["extra_body"] = extra_body
+        agent.request_overrides = overrides
+
+
 def init_agent(
     agent,
     base_url: str = None,
@@ -581,6 +637,7 @@ def init_agent(
     agent.reasoning_config = reasoning_config  # None = use default (medium for OpenRouter)
     agent.service_tier = service_tier
     agent.request_overrides = dict(request_overrides or {})
+    _apply_gpt56_response_options(agent)
     agent.prefill_messages = prefill_messages or []  # Prefilled conversation turns
     agent._force_ascii_payload = False
     

@@ -340,6 +340,25 @@ class TestSkillsList:
         assert result["count"] == 1
         assert result["skills"][0]["name"] == "skill-a"
 
+    def test_query_filters_name_description_and_category(self, tmp_path):
+        with patch("tools.skills_tool.SKILLS_DIR", tmp_path):
+            _make_skill(tmp_path, "azure-bicep", category="devops")
+            _make_skill(tmp_path, "python-debug", category="software-development")
+            by_name = json.loads(skills_list(query="bicep"))
+            by_description = json.loads(skills_list(query="description python"))
+            by_category = json.loads(skills_list(query="devops"))
+        assert [skill["name"] for skill in by_name["skills"]] == ["azure-bicep"]
+        assert [skill["name"] for skill in by_description["skills"]] == ["python-debug"]
+        assert [skill["name"] for skill in by_category["skills"]] == ["azure-bicep"]
+
+    def test_query_limit_caps_results(self, tmp_path):
+        with patch("tools.skills_tool.SKILLS_DIR", tmp_path):
+            for index in range(5):
+                _make_skill(tmp_path, f"python-{index}")
+            result = json.loads(skills_list(query="python", limit=2))
+        assert result["count"] == 2
+        assert result["total_matches"] == 5
+
     def test_category_filter_finds_symlinked_category(self, tmp_path):
         external_root = tmp_path / "repo"
         skills_root = tmp_path / "skills"

@@ -938,6 +938,12 @@ DEFAULT_CONFIG = {
         # provider hiccups on a single provider.
         "api_max_retries": 3,
         "service_tier": "",
+        # GPT-5.6 public OpenAI Responses API options. These are deliberately
+        # not sent to the ChatGPT Codex backend or compatible relays, whose
+        # accepted fields may differ from api.openai.com.
+        "reasoning_mode": "",      # "standard" or "pro"
+        "reasoning_context": "",   # "auto", "all_turns", or "current_turn"
+        "text_verbosity": "",      # "low", "medium", or "high"
         # Tool-use enforcement: injects system prompt guidance that tells the
         # model to actually call tools instead of describing intended actions.
         # Values: "auto" (default — applies to gpt/codex models), true/false
@@ -2109,8 +2115,8 @@ DEFAULT_CONFIG = {
                                      # (API, tools, iteration budget), never a delegation
                                      # stopwatch. Set a positive number of seconds
                                      # (floor 30s) to enforce a hard cap.
-        "reasoning_effort": "",  # reasoning effort for subagents: "xhigh", "high", "medium",
-                                 # "low", "minimal", "none" (empty = inherit parent's level)
+        "reasoning_effort": "",  # reasoning effort for subagents: "max", "xhigh", "high",
+                                 # "medium", "low", "minimal", "none" (empty = inherit parent)
         "max_concurrent_children": 3,  # max parallel children per batch; floor of 1 enforced, no ceiling
         "max_async_children": 3,  # max concurrent background (background=true) subagents; new dispatches rejected at capacity
         # Orchestrator role controls (see tools/delegate_tool.py:_get_max_spawn_depth
@@ -2184,6 +2190,10 @@ DEFAULT_CONFIG = {
     # always goes to ~/.hermes/skills/.
     "skills": {
         "external_dirs": [],   # e.g. ["~/.agents/skills", "/shared/team-skills"]
+        # Render selected categories as names-only in the stable system index.
+        # Their descriptions remain searchable through skills_list(query=...).
+        # Useful for broad default profiles; specialized profiles can leave this empty.
+        "compact_categories": [],
         # Substitute ${HERMES_SKILL_DIR} and ${HERMES_SESSION_ID} in SKILL.md
         # content with the absolute skill directory and the active session id
         # before the agent sees it.  Lets skill authors reference bundled

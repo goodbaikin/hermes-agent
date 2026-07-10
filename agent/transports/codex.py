@@ -164,6 +164,13 @@ class ResponsesApiTransport(ProviderTransport):
 
         _effort_clamp = {"minimal": "low"}
         reasoning_effort = _effort_clamp.get(reasoning_effort, reasoning_effort)
+        # ``max`` is documented for the public GPT-5.6 Responses API. Do not
+        # assume the separately versioned ChatGPT Codex or xAI backends accept
+        # it; preserve their strongest previously supported setting instead.
+        if reasoning_effort == "max" and is_codex_backend:
+            reasoning_effort = "xhigh"
+        elif reasoning_effort == "max" and is_xai_responses:
+            reasoning_effort = "high"
 
         response_tools = _responses_tools(tools)
 
@@ -285,7 +292,27 @@ class ResponsesApiTransport(ProviderTransport):
                 if github_reasoning is not None:
                     kwargs["reasoning"] = github_reasoning
             else:
-                kwargs["reasoning"] = {"effort": reasoning_effort, "summary": "auto"}
+                reasoning_payload = {"effort": reasoning_effort, "summary": "auto"}
+                provider_name = str(params.get("provider") or "").strip().lower()
+                response_hostname = str(
+                    params.get("base_url_hostname") or ""
+                ).strip().lower()
+                is_public_openai = response_hostname == "api.openai.com" or (
+                    provider_name == "openai" and not response_hostname
+                )
+                supports_gpt56_public_options = (
+                    "gpt-5.6" in str(model or "").lower()
+                    and not is_codex_backend
+                    and is_public_openai
+                )
+                if supports_gpt56_public_options and isinstance(reasoning_config, dict):
+                    mode = str(reasoning_config.get("mode") or "").strip().lower()
+                    context = str(reasoning_config.get("context") or "").strip().lower()
+                    if mode in {"standard", "pro"}:
+                        reasoning_payload["mode"] = mode
+                    if context in {"auto", "all_turns", "current_turn"}:
+                        reasoning_payload["context"] = context
+                kwargs["reasoning"] = reasoning_payload
                 kwargs["include"] = (
                     ["reasoning.encrypted_content"] if replay_encrypted_reasoning else []
                 )
