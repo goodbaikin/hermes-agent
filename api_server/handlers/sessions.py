@@ -73,6 +73,26 @@ def _clean_model_config(config: Dict[str, Any]) -> Dict[str, Any]:
     return cleaned
 
 
+_SECRET_MODEL_CONFIG_KEYS = {
+    "api_key",
+    "api_key_provider",
+    "access_token",
+    "auth_token",
+    "credential_pool",
+    "password",
+    "secret",
+}
+
+
+def _preserve_session_model_config(value: Any) -> Dict[str, Any]:
+    """Keep existing runtime metadata, but never copy credentials."""
+    return {
+        key: item
+        for key, item in _parse_model_config(value).items()
+        if key.lower() not in _SECRET_MODEL_CONFIG_KEYS
+    }
+
+
 def _query_bool(value: Any) -> bool:
     return str(value or "").strip().lower() in {"1", "true", "yes", "on"}
 
@@ -113,7 +133,8 @@ def _resolve_session_model_config(body: Dict[str, Any], current_session: Optiona
     if body.get("model_config") is None and "model_config" in body:
         return None, None, None
 
-    session_cfg = _parse_model_config((current_session or {}).get("model_config"))
+    session_cfg = _preserve_session_model_config((current_session or {}).get("model_config"))
+    reasoning_requested = "reasoning_config" in body or "reasoning_config" in raw_cfg
     raw_reasoning = (
         body.get("reasoning_config")
         if "reasoning_config" in body
@@ -127,6 +148,17 @@ def _resolve_session_model_config(body: Dict[str, Any], current_session: Optiona
     provider = str(body.get("provider") or raw_cfg.get("provider") or "").strip()
     base_url = str(body.get("base_url") or raw_cfg.get("base_url") or "").strip()
     api_mode = str(body.get("api_mode") or raw_cfg.get("api_mode") or "").strip()
+
+    route_requested = any(
+        key in body or key in raw_cfg
+        for key in ("model", "provider", "base_url", "api_mode")
+    )
+    if reasoning_requested and reasoning_config is None:
+        session_cfg.pop("reasoning_config", None)
+    if reasoning_requested and not route_requested:
+        if reasoning_config is not None:
+            session_cfg["reasoning_config"] = reasoning_config
+        return (current_session or {}).get("model"), session_cfg or None, None
 
     if not (model or provider or base_url or api_mode or reasoning_config):
         return None, None, "model, provider, or reasoning_config required"
@@ -173,7 +205,8 @@ def _resolve_session_model_config(body: Dict[str, Any], current_session: Optiona
                 resolved["api_mode"] = api_mode
             if reasoning_config is not None:
                 resolved["reasoning_config"] = reasoning_config
-            return resolved.get("model"), resolved, None
+            session_cfg.update(resolved)
+            return resolved.get("model"), session_cfg, None
     except Exception as exc:
         logger.debug("Session model switch resolution failed; falling back to runtime provider: %s", exc, exc_info=True)
 
@@ -205,7 +238,8 @@ def _resolve_session_model_config(body: Dict[str, Any], current_session: Optiona
             return None, None, "model required"
         if reasoning_config is not None:
             resolved["reasoning_config"] = reasoning_config
-        return resolved.get("model"), resolved, None
+        session_cfg.update(resolved)
+        return resolved.get("model"), session_cfg, None
     except Exception as exc:
         return None, None, f"Could not resolve session model: {exc}"
 
