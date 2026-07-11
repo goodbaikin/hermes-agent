@@ -796,6 +796,28 @@ class StandaloneAPIServer:
             ensure_session_db=self._ensure_session_db,
         )
 
+    async def _handle_get_session_inspector(self, request: Any) -> Any:
+        """GET /api/sessions/{session_id}/inspector -- inspect effective execution state."""
+        from api_server.handlers.inspector import handle_get_session_inspector
+
+        def _get_agent(session_id: str) -> Any:
+            return (
+                self._active_session_agents.get(session_id)
+                or self._session_agent_cache.get(session_id)
+            )
+
+        def _is_running(session_id: str) -> bool:
+            task = self._active_session_tasks.get(session_id)
+            return task is not None and not task.done()
+
+        return await handle_get_session_inspector(
+            request,
+            check_auth=self._check_auth,
+            ensure_session_db=self._ensure_session_db,
+            get_agent=_get_agent,
+            is_session_running=_is_running,
+        )
+
     async def _handle_session_status(self, request: "web.Request") -> "web.Response":
         """GET /api/sessions/{session_id}/status -- session state for cross-device sync."""
         from api_server.handlers.sessions import handle_session_status
@@ -1528,6 +1550,10 @@ class StandaloneAPIServer:
             self._app.router.add_get("/api/sessions/search", self._handle_search_sessions)
             self._app.router.add_get("/api/sessions/{session_id}", self._handle_get_session)
             self._app.router.add_get("/api/sessions/{session_id}/messages", self._handle_get_session_messages)
+            self._app.router.add_get(  # type: ignore[union-attr]
+                "/api/sessions/{session_id}/inspector",
+                self._handle_get_session_inspector,
+            )
             self._app.router.add_get("/api/sessions/{session_id}/status", self._handle_session_status)
             self._app.router.add_get("/api/sessions/{session_id}/messages/diff", self._handle_session_messages_diff)
             self._app.router.add_patch("/api/sessions/{session_id}", self._handle_update_session)
