@@ -9,6 +9,8 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from aiohttp import web
 
+from api_server.handlers.sessions import _resolve_live_session_id
+
 logger = logging.getLogger(__name__)
 
 CHAT_COMPLETIONS_SSE_KEEPALIVE_SECONDS = 15
@@ -67,8 +69,9 @@ async def handle_session_chat(
     if auth_err:
         return auth_err
 
-    session_id = request.match_info["session_id"]
+    requested_session_id = request.match_info["session_id"]
     db = get_session_db()
+    session_id = _resolve_live_session_id(db, requested_session_id)
     session = normalize_session_record(db.get_session(session_id))
     if session is None:
         db.ensure_session(session_id, source="web")
@@ -151,7 +154,11 @@ async def handle_session_chat(
 
     return web.json_response({
         "session_id": actual_session_id,
-        "continued_from": session_id if actual_session_id != session_id else None,
+        "continued_from": (
+            session_id
+            if actual_session_id != session_id
+            else requested_session_id if requested_session_id != session_id else None
+        ),
         "run_id": f"run_{uuid.uuid4().hex}",
         "model": model,
         "final_response": result.get("final_response"),
@@ -184,8 +191,9 @@ async def handle_session_chat_stream(
     if auth_err:
         return auth_err
 
-    session_id = request.match_info["session_id"]
+    requested_session_id = request.match_info["session_id"]
     db = get_session_db()
+    session_id = _resolve_live_session_id(db, requested_session_id)
     session = normalize_session_record(db.get_session(session_id))
     if session is None:
         db.ensure_session(session_id, source="web")
@@ -401,6 +409,7 @@ async def handle_session_chat_stream(
             "session_id": session_id,
             "run_id": run_id,
             "title": session.get("title") or "New Chat",
+            "continued_from": requested_session_id if requested_session_id != session_id else None,
         }))
         await response.write(_encode_sse("run.started", {
             "session_id": session_id,

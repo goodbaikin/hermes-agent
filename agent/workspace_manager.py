@@ -26,12 +26,20 @@ class WorkspaceManager:
         return cls._instance
 
     def __init__(self):
-        if self._initialized:
+        if getattr(self, "_initialized", False):
             return
-        self._initialized = True
-        self._workspaces: Dict[str, Workspace] = {}
-        self._active: str = "default"
-        self._load_from_config()
+        # ``__new__`` only serializes allocation. Two threads can still enter
+        # ``__init__`` on the same fresh singleton. Do not publish
+        # ``_initialized`` until the workspace map is fully loaded; otherwise
+        # the losing thread can observe an empty manager and silently keep a
+        # remote tool call local during cold-start concurrency.
+        with self._lock:
+            if getattr(self, "_initialized", False):
+                return
+            self._workspaces: Dict[str, Workspace] = {}
+            self._active: str = "default"
+            self._load_from_config()
+            self._initialized = True
 
     def _load_from_config(self):
         """Load workspaces from config.yaml."""

@@ -54,6 +54,7 @@ def test_compression_child_session_preserves_profile(tmp_path):
         _memory_manager=None,
         _todo_store=_FakeTodoStore(),
         context_compressor=_FakeCompressor(),
+        _compression_feasibility_checked=True,
         tools=[],
         logs_dir=Path(tmp_path),
         _cached_system_prompt=None,

@@ -1,7 +1,11 @@
 import json
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from unittest.mock import patch
 
 from agent import workspace_router
+from agent.workspace import Workspace
+from agent.workspace_manager import WorkspaceManager
 
 
 def test_route_tool_call_patch_v4a_uses_node_file_patch():
@@ -82,3 +86,42 @@ def test_route_tool_call_patch_v4a_node_patch_not_supported_returns_advice():
             "or run the same patch locally."
         )
     }
+
+
+def test_workspace_manager_cold_start_is_atomic(monkeypatch):
+    """A second first-use thread must not observe a half-loaded singleton."""
+    previous = WorkspaceManager._instance
+    WorkspaceManager._instance = None
+    load_started = threading.Event()
+    allow_load = threading.Event()
+
+    def slow_load(manager):
+        load_started.set()
+        assert allow_load.wait(timeout=5)
+        manager._workspaces["default"] = Workspace(
+            name="default",
+            node_id="local",
+            path_prefixes=["/tmp/"],
+        )
+
+    monkeypatch.setattr(WorkspaceManager, "_load_from_config", slow_load)
+    try:
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            first = pool.submit(WorkspaceManager)
+            assert load_started.wait(timeout=5)
+            second = pool.submit(WorkspaceManager)
+
+            # Before the fix, ``_initialized`` was already True here and the
+            # second constructor returned the empty manager immediately.
+            assert not second.done()
+            allow_load.set()
+            first_manager = first.result(timeout=5)
+            second_manager = second.result(timeout=5)
+
+        assert first_manager is second_manager
+        default_workspace = second_manager.get_workspace("default")
+        assert default_workspace is not None
+        assert default_workspace.node_id == "local"
+    finally:
+        allow_load.set()
+        WorkspaceManager._instance = previous
