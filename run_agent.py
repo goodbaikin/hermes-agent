@@ -5708,7 +5708,10 @@ class AIAgent:
         """Forwarder — see ``agent.conversation_loop.run_conversation``."""
         from agent.conversation_loop import run_conversation
         from agent.workspace_context import reset_workspace, set_workspace
+        from hermes_constants import reset_hermes_home_override, set_hermes_home_override
 
+        home = getattr(self, "_hermes_home", None)
+        home_token = set_hermes_home_override(home) if home else None
         workspace_token = set_workspace(getattr(self, "_workspace", None))
         try:
             return run_conversation(
@@ -5724,6 +5727,8 @@ class AIAgent:
             )
         finally:
             reset_workspace(workspace_token)
+            if home_token is not None:
+                reset_hermes_home_override(home_token)
 
     def chat(self, message: str, stream_callback: Optional[callable] = None) -> str:
         """

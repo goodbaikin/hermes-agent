@@ -12,18 +12,31 @@ from agent.workspace import Workspace
 
 
 class WorkspaceManager:
-    """Singleton workspace manager."""
+    """One workspace manager per context-local Hermes home."""
 
-    _instance = None
+    _instance = None  # Backward-compatible reference to the most recent instance.
+    _instances: Dict[str, "WorkspaceManager"] = {}
     _lock = threading.Lock()
 
+    @staticmethod
+    def _home_key() -> str:
+        try:
+            from hermes_constants import get_hermes_home
+
+            return str(get_hermes_home().expanduser().resolve())
+        except Exception:
+            return "__default__"
+
     def __new__(cls):
-        if cls._instance is None:
-            with cls._lock:
-                if cls._instance is None:
-                    cls._instance = super().__new__(cls)
-                    cls._instance._initialized = False
-        return cls._instance
+        home_key = cls._home_key()
+        with cls._lock:
+            instance = cls._instances.get(home_key)
+            if instance is None:
+                instance = super().__new__(cls)
+                instance._initialized = False
+                cls._instances[home_key] = instance
+            cls._instance = instance
+            return instance
 
     def __init__(self):
         if getattr(self, "_initialized", False):

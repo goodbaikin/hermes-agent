@@ -435,6 +435,10 @@ def init_agent(
     agent.platform = platform  # "cli", "telegram", "discord", "whatsapp", etc.
     profile = _resolve_active_profile(profile)
     agent.profile = profile  # Active profile name (e.g. "csharp-eng")
+    # Capture the context-local home at construction. Shared runtimes restore
+    # this around every turn so profile-scoped memory, skills, and config remain
+    # correct after the factory's temporary override has been reset.
+    agent._hermes_home = str(get_hermes_home())
     agent._workspace = _resolve_active_workspace(workspace, profile)
     agent._user_id = user_id  # Platform user identifier (gateway sessions)
     agent._user_id_alt = user_id_alt  # Optional stable alternate platform identifier

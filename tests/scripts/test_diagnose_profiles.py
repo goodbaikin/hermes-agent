@@ -48,7 +48,7 @@ def test_diagnose_profiles_reports_routing_context_and_config_drift(tmp_path):
     (profile / "memories").mkdir()
     (profile / "memories" / "MEMORY.md").write_text("nested memory", encoding="utf-8")
 
-    report = MODULE.diagnose(tmp_path, shared_api_server=True)
+    report = MODULE.diagnose(tmp_path)
     coder = next(item for item in report["profiles"] if item["name"] == "coder")
     codes = {finding["code"] for finding in coder["findings"]}
 
@@ -61,23 +61,23 @@ def test_diagnose_profiles_reports_routing_context_and_config_drift(tmp_path):
     assert "workspace_path_missing" in codes
     assert "config_version_drift" in codes
     assert "multiple_memory_files" in codes
-    assert "shared_api_context_scope" in codes
     assert report["summary"]["critical"] == 1
 
 
-def test_standalone_profile_mode_suppresses_shared_api_context_warning(tmp_path):
+def test_reports_profile_context_that_duplicates_launch_profile(tmp_path):
     config = {
         "_config_version": 1,
         "workspaces": {"default": {"node_id": "local"}},
     }
     _write_config(tmp_path / "config.yaml", config)
+    (tmp_path / "SOUL.md").write_text("shared soul", encoding="utf-8")
     profile = tmp_path / "profiles" / "coder"
     _write_config(profile / "config.yaml", config)
-    (profile / "SOUL.md").write_text("profile soul", encoding="utf-8")
+    (profile / "SOUL.md").write_text("shared soul", encoding="utf-8")
 
-    report = MODULE.diagnose(tmp_path, shared_api_server=False)
+    report = MODULE.diagnose(tmp_path)
     coder = next(item for item in report["profiles"] if item["name"] == "coder")
 
-    assert "shared_api_context_scope" not in {
+    assert "duplicate_context_file" in {
         finding["code"] for finding in coder["findings"]
     }

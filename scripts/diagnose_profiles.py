@@ -102,7 +102,6 @@ def diagnose_profile(
     *,
     launch_context: dict[str, dict[str, Any]],
     launch_config_version: Any,
-    shared_api_server: bool,
 ) -> dict[str, Any]:
     context_files = [
         info
@@ -156,12 +155,6 @@ def diagnose_profile(
         for relative, info in by_relative.items()
         if relative not in launch_context or info["sha256"] != launch_context[relative]["sha256"]
     ]
-    if shared_api_server and name != "default" and profile_specific_context:
-        add(
-            "shared_api_context_scope",
-            "warning",
-            "shared API sessions pass profile metadata for Workspace routing, but SOUL/MEMORY loaders read the launch HERMES_HOME; profile-owned context may not be active",
-        )
 
     platform_toolsets = config.get("platform_toolsets") or {}
     api_tools = platform_toolsets.get("api_server") if isinstance(platform_toolsets, dict) else []
@@ -190,7 +183,7 @@ def diagnose_profile(
     }
 
 
-def diagnose(hermes_home: Path, *, shared_api_server: bool = True) -> dict[str, Any]:
+def diagnose(hermes_home: Path) -> dict[str, Any]:
     launch_config = _load_yaml(hermes_home / "config.yaml")
     launch_context = {
         relative: info
@@ -212,14 +205,12 @@ def diagnose(hermes_home: Path, *, shared_api_server: bool = True) -> dict[str, 
             _load_yaml(root / "config.yaml"),
             launch_context=launch_context,
             launch_config_version=launch_config.get("_config_version"),
-            shared_api_server=shared_api_server,
         )
         for name, root in roots
     ]
     return {
         "schema_version": 1,
         "hermes_home": str(hermes_home),
-        "shared_api_server": shared_api_server,
         "profiles": profiles,
         "summary": {
             "profile_count": len(profiles),
@@ -254,13 +245,8 @@ def main() -> int:
     parser.add_argument("--hermes-home", type=Path, default=Path.home() / ".hermes")
     parser.add_argument("--json", action="store_true")
     parser.add_argument("--output", type=Path)
-    parser.add_argument(
-        "--standalone-profiles",
-        action="store_true",
-        help="Do not warn about launch-HERMES_HOME context in a shared API Server",
-    )
     args = parser.parse_args()
-    report = diagnose(args.hermes_home, shared_api_server=not args.standalone_profiles)
+    report = diagnose(args.hermes_home)
     if args.output:
         args.output.parent.mkdir(parents=True, exist_ok=True)
         args.output.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")

@@ -365,6 +365,58 @@ class TestAdapterInit:
         assert isinstance(agent, FakeAgent)
         assert captured["reasoning_config"] == {"enabled": True, "effort": "xhigh"}
 
+    def test_create_agent_scopes_profile_home_before_loading_runtime(self, monkeypatch, tmp_path):
+        from hermes_constants import get_hermes_home
+
+        captured = {}
+        profile_home = tmp_path / "profiles" / "csharp-eng"
+        profile_home.mkdir(parents=True)
+        (profile_home / "config.yaml").write_text("{}\n", encoding="utf-8")
+        ambient_home = get_hermes_home()
+
+        class FakeAgent:
+            def __init__(self, **kwargs):
+                captured["agent_home"] = get_hermes_home()
+                captured.update(kwargs)
+
+        session_db = MagicMock()
+        session_db.get_session.return_value = {
+            "id": "profile-session",
+            "profile": "csharp-eng",
+            "model_config": None,
+        }
+
+        def runtime_kwargs():
+            captured["runtime_home"] = get_hermes_home()
+            return {
+                "provider": "openai-codex",
+                "base_url": "https://example.test/v1",
+                "api_mode": "codex_responses",
+            }
+
+        monkeypatch.setattr("run_agent.AIAgent", FakeAgent)
+        monkeypatch.setattr("hermes_cli.profiles.get_profile_dir", lambda name: profile_home)
+        monkeypatch.setattr("gateway.run._resolve_runtime_agent_kwargs", runtime_kwargs)
+        monkeypatch.setattr("gateway.run._resolve_gateway_model", lambda: "gpt-5.6-sol")
+        monkeypatch.setattr("gateway.run._load_gateway_config", lambda: {})
+        monkeypatch.setattr(
+            "gateway.run.GatewayRunner._load_reasoning_config",
+            staticmethod(lambda: {"enabled": True, "effort": "high"}),
+        )
+        monkeypatch.setattr("gateway.run.GatewayRunner._load_fallback_model", staticmethod(lambda: None))
+        monkeypatch.setattr("gateway.run._current_max_iterations", lambda: 10)
+        monkeypatch.setattr("hermes_cli.tools_config._get_platform_tools", lambda *_: set())
+
+        adapter = StandaloneAPIServer(PlatformConfig(enabled=True))
+        adapter._session_db = session_db
+        agent = adapter._create_agent(session_id="profile-session")
+
+        assert isinstance(agent, FakeAgent)
+        assert captured["runtime_home"] == profile_home
+        assert captured["agent_home"] == profile_home
+        assert captured["profile"] == "csharp-eng"
+        assert get_hermes_home() == ambient_home
+
     def test_create_agent_uses_session_model_override(self, monkeypatch):
         captured = {}
 
