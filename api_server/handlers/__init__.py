@@ -38,6 +38,7 @@ from api_server.handlers.sessions import (
     handle_get_session_messages,
     handle_fork_session,
 )
+from api_server.handlers.inspector import handle_get_session_inspector
 from api_server.handlers.skills import handle_list_skills, handle_view_skill
 
 __all__ = [
@@ -76,6 +77,7 @@ __all__ = [
     "handle_delete_session",
     "handle_get_session_messages",
     "handle_fork_session",
+    "handle_get_session_inspector",
     "handle_list_skills",
     "handle_view_skill",
 ]
