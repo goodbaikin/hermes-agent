@@ -8,6 +8,7 @@ import sqlite3
 import stat
 import time
 import uuid
+from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 try:
@@ -629,14 +630,13 @@ class StandaloneAPIServer:
         )
         from hermes_cli.tools_config import _get_platform_tools
 
-        runtime_kwargs = _resolve_runtime_agent_kwargs()
-        reasoning_config = GatewayRunner._load_reasoning_config()
-        model = _resolve_gateway_model()
         session = None
         db = self._ensure_session_db()
 
-        # If profile not explicitly provided, try to resolve from session DB.
-        # At the same time, pick up any session-scoped model override.
+        # Resolve the session profile before reading ANY runtime config. A shared
+        # API Server serves every profile from one process, so model, tools,
+        # SOUL, memory, and skills must all see the target profile's
+        # context-local HERMES_HOME rather than the process launch profile.
         if session_id:
             try:
                 if db is not None:
@@ -645,6 +645,38 @@ class StandaloneAPIServer:
                         profile = session.get("profile")
             except Exception:
                 session = None
+
+        if profile:
+            try:
+                from hermes_cli.profiles import get_profile_dir
+                from hermes_constants import (
+                    get_hermes_home,
+                    reset_hermes_home_override,
+                    set_hermes_home_override,
+                )
+
+                profile_home = Path(get_profile_dir(profile))
+                if profile_home.exists() and profile_home.resolve() != get_hermes_home().resolve():
+                    home_token = set_hermes_home_override(profile_home)
+                    try:
+                        return self._create_agent(
+                            ephemeral_system_prompt=ephemeral_system_prompt,
+                            session_id=session_id,
+                            gateway_session_key=gateway_session_key,
+                            stream_delta_callback=stream_delta_callback,
+                            tool_progress_callback=tool_progress_callback,
+                            tool_start_callback=tool_start_callback,
+                            tool_complete_callback=tool_complete_callback,
+                            profile=profile,
+                        )
+                    finally:
+                        reset_hermes_home_override(home_token)
+            except (OSError, ValueError):
+                logger.warning("Could not resolve API session profile %r", profile, exc_info=True)
+
+        runtime_kwargs = _resolve_runtime_agent_kwargs()
+        reasoning_config = GatewayRunner._load_reasoning_config()
+        model = runtime_kwargs.pop("model", None) or _resolve_gateway_model()
 
         try:
             override = self._resolve_session_model_override(session)

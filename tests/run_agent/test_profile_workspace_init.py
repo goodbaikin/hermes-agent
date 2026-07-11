@@ -1,6 +1,9 @@
+from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
+import threading
 
 import run_agent
+from hermes_constants import get_hermes_home
 
 
 def test_aiagent_resolves_profile_configured_workspace(monkeypatch, tmp_path):
@@ -104,3 +107,77 @@ def test_run_conversation_binds_agent_workspace_context(monkeypatch):
     assert result["final_response"] == "ok"
     assert captured["workspace_during_turn"] == "dev"
     assert get_workspace() is None
+
+
+def test_run_conversation_binds_agent_hermes_home_context(monkeypatch, tmp_path):
+    captured = {}
+    profile_home = tmp_path / "profiles" / "csharp-eng"
+    profile_home.mkdir(parents=True)
+    ambient_home = get_hermes_home()
+
+    import agent.agent_init as agent_init
+    import agent.conversation_loop as conversation_loop
+
+    def fake_init(agent, **kwargs):
+        agent.profile = kwargs.get("profile")
+        agent._workspace = kwargs.get("workspace")
+        agent._hermes_home = str(profile_home)
+
+    def fake_run_conversation(agent, *args, **kwargs):
+        captured["home_during_turn"] = get_hermes_home()
+        return {"final_response": "ok"}
+
+    monkeypatch.setattr(agent_init, "init_agent", fake_init)
+    monkeypatch.setattr(conversation_loop, "run_conversation", fake_run_conversation)
+
+    agent = run_agent.AIAgent(
+        model="dummy-model",
+        profile="csharp-eng",
+        workspace="dev",
+    )
+    result = agent.run_conversation("hello")
+
+    assert result["final_response"] == "ok"
+    assert captured["home_during_turn"] == profile_home
+    assert get_hermes_home() == ambient_home
+
+
+def test_concurrent_agents_keep_profile_homes_isolated(monkeypatch, tmp_path):
+    homes = {
+        "csharp-eng": tmp_path / "profiles" / "csharp-eng",
+        "webui-lite-eng": tmp_path / "profiles" / "webui-lite-eng",
+    }
+    for home in homes.values():
+        home.mkdir(parents=True)
+    barrier = threading.Barrier(2)
+
+    import agent.agent_init as agent_init
+    import agent.conversation_loop as conversation_loop
+
+    def fake_init(agent, **kwargs):
+        profile = str(kwargs.get("profile") or "")
+        agent.profile = profile
+        agent._workspace = kwargs.get("workspace")
+        agent._hermes_home = str(homes[profile])
+
+    def fake_run_conversation(agent, *args, **kwargs):
+        barrier.wait(timeout=5)
+        return {
+            "final_response": "ok",
+            "profile": agent.profile,
+            "home": str(get_hermes_home()),
+        }
+
+    monkeypatch.setattr(agent_init, "init_agent", fake_init)
+    monkeypatch.setattr(conversation_loop, "run_conversation", fake_run_conversation)
+    agents = [
+        run_agent.AIAgent(model="dummy", profile=profile, workspace="dev")
+        for profile in homes
+    ]
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(lambda agent: agent.run_conversation("hello"), agents))
+
+    assert {result["profile"]: result["home"] for result in results} == {
+        profile: str(home) for profile, home in homes.items()
+    }
