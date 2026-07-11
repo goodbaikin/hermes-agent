@@ -97,6 +97,29 @@ def _query_bool(value: Any) -> bool:
     return str(value or "").strip().lower() in {"1", "true", "yes", "on"}
 
 
+def _resolve_live_session_id(db: Any, requested_id: str) -> str:
+    """Resolve an ID/prefix and project compression ancestors to the live tip."""
+    resolved = requested_id
+    resolver = getattr(db, "resolve_session_id", None)
+    if callable(resolver):
+        try:
+            candidate = resolver(requested_id)
+            if isinstance(candidate, str) and candidate:
+                resolved = candidate
+        except Exception:
+            pass
+
+    tip_resolver = getattr(db, "get_compression_tip", None)
+    if callable(tip_resolver):
+        try:
+            tip = tip_resolver(resolved)
+            if isinstance(tip, str) and tip:
+                return tip
+        except Exception:
+            pass
+    return resolved
+
+
 def _lineage_ids(db: Any, session_id: str) -> list[str]:
     if not session_id:
         return []
