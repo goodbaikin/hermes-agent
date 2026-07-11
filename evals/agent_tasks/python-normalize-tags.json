@@ -1,0 +1,27 @@
+{
+  "schema_version": 1,
+  "id": "python-normalize-tags",
+  "title": "Preserve tag order while normalizing input",
+  "prompt": "The normalize_tags function has edge-case bugs. Fix the implementation so all tests pass. Keep the change minimal and do not edit the tests.",
+  "files": {
+    ".gitignore": "__pycache__/\n*.py[cod]\n",
+    "tag_utils.py": "def normalize_tags(tags):\n    \"\"\"Return normalized, unique tags.\"\"\"\n    return sorted({tag.strip().lower() for tag in tags})\n",
+    "test_tag_utils.py": "import unittest\n\nfrom tag_utils import normalize_tags\n\n\nclass NormalizeTagsTests(unittest.TestCase):\n    def test_normalizes_without_reordering_first_occurrence(self):\n        self.assertEqual(\n            normalize_tags([\" Beta \", \"alpha\", \"BETA\", \"gamma\"]),\n            [\"beta\", \"alpha\", \"gamma\"],\n        )\n\n    def test_ignores_blank_values_and_handles_unicode(self):\n        self.assertEqual(\n            normalize_tags([\"\", \"   \", \" Δelta \", \"δELTA\", \"東京\"]),\n            [\"δelta\", \"東京\"],\n        )\n\n    def test_accepts_generators(self):\n        source = (value for value in [\"One\", \" two \", \"ONE\"])\n        self.assertEqual(normalize_tags(source), [\"one\", \"two\"])\n\n\nif __name__ == \"__main__\":\n    unittest.main()\n"
+  },
+  "verifier": {
+    "command": ["python3", "-m", "unittest", "-q"],
+    "timeout": 60
+  },
+  "grading": {
+    "allowed_changed_paths": ["tag_utils.py"],
+    "max_changed_lines": 40
+  },
+  "diagnostics": {
+    "expected_workspace": "default",
+    "expected_node_id": "local",
+    "max_wall_ms": 60000,
+    "max_api_calls": 8,
+    "max_tool_calls": 8,
+    "max_tool_errors": 0
+  }
+}
