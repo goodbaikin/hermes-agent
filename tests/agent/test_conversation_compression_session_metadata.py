@@ -22,6 +22,21 @@ class _FakeSessionDB:
     def update_system_prompt(self, session_id, system_prompt):
         self.system_prompt = (session_id, system_prompt)
 
+    def replace_messages(self, session_id, messages):
+        self.replaced = (session_id, list(messages))
+
+    def try_acquire_compression_lock(self, session_id, holder, ttl_seconds=300.0):
+        return True
+
+    def refresh_compression_lock(self, session_id, holder, ttl_seconds=300.0):
+        return True
+
+    def release_compression_lock(self, session_id, holder):
+        return None
+
+    def get_compression_lock_holder(self, session_id):
+        return None
+
 
 class _FakeCompressor:
     compression_count = 1
@@ -83,7 +98,8 @@ def test_compression_child_session_preserves_profile(tmp_path):
     assert db.created["parent_session_id"] == "parent-session"
     assert db.created["profile"] == "csharp-eng"
     assert "workspace" not in db.created
-    assert agent._last_flushed_db_idx == 0
+    assert agent._last_flushed_db_idx == len(compressed)
+    assert db.replaced == (agent.session_id, compressed)
 
 
 def test_initial_db_session_preserves_profile():

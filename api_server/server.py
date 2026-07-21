@@ -227,12 +227,17 @@ class StandaloneAPIServer:
         self._run_streams: Dict[str, "asyncio.Queue[Optional[Dict]]"] = {}
         # Creation timestamps for orphaned-run TTL sweep
         self._run_streams_created: Dict[str, float] = {}
+        # Runs with a connected SSE consumer; active subscribers keep transport alive.
+        self._run_stream_subscribers: set[str] = set()
         # Pollable run statuses
         self._run_statuses: Dict[str, Dict[str, Any]] = {}
         # Active agent instances for interrupt support
         self._active_run_agents: Dict[str, Any] = {}
         # Active asyncio tasks for cancellation
         self._active_run_tasks: Dict[str, asyncio.Task] = {}
+        self._run_approval_sessions: Dict[str, str] = {}
+        self._stopping_run_ids: set[str] = set()
+        self._max_concurrent_runs = self._MAX_CONCURRENT_RUNS
         # Background tasks (replaces BasePlatformAdapter._background_tasks)
         self._background_tasks: set[asyncio.Task] = set()
 
@@ -642,7 +647,7 @@ class StandaloneAPIServer:
                 if db is not None:
                     session = db.get_session(session_id)
                     if profile is None and session:
-                        profile = session.get("profile")
+                        profile = session.get("profile") or session.get("profile_name")
             except Exception:
                 session = None
 
@@ -1442,6 +1447,20 @@ class StandaloneAPIServer:
         self._run_statuses[run_id] = current
         return current
 
+    def _concurrency_limited_response(self) -> Optional["web.Response"]:
+        """Return 429 while the number of live executor-backed runs is capped."""
+        limit = self._max_concurrent_runs
+        if limit > 0 and len(self._active_run_tasks) >= limit:
+            return web.json_response(
+                _openai_error(
+                    f"Too many concurrent runs (max {limit})",
+                    code="rate_limit_exceeded",
+                ),
+                status=429,
+                headers={"Retry-After": "1"},
+            )
+        return None
+
     def _make_run_event_callback(self, run_id: str, loop: "asyncio.AbstractEventLoop"):
         """Return a tool_progress_callback that pushes structured events to the run's SSE queue."""
         def _push(event: Dict[str, Any]) -> None:
@@ -1509,6 +1528,11 @@ class StandaloneAPIServer:
         from api_server.handlers.runs import handle_run_events
         return await handle_run_events(request, adapter=self)
 
+    async def _handle_run_approval(self, request: "web.Request") -> "web.Response":
+        """POST /v1/runs/{run_id}/approval -- resolve a pending tool approval."""
+        from api_server.handlers.runs import handle_run_approval
+        return await handle_run_approval(request, adapter=self)
+
     async def _handle_stop_run(self, request: "web.Request") -> "web.Response":
         """POST /v1/runs/{run_id}/stop -- interrupt a running agent."""
         from api_server.handlers.runs import handle_stop_run
@@ -1518,6 +1542,10 @@ class StandaloneAPIServer:
         """Periodically clean up run streams that were never consumed."""
         from api_server.handlers.runs import sweep_orphaned_runs
         await sweep_orphaned_runs(self)
+
+    def _sweep_orphaned_runs_once(self, now: Optional[float] = None) -> None:
+        from api_server.handlers.runs import sweep_orphaned_runs_once
+        sweep_orphaned_runs_once(self, now)
 
     async def connect(self) -> bool:
         """Start the aiohttp web server."""
@@ -1564,6 +1592,7 @@ class StandaloneAPIServer:
             self._app.router.add_post("/v1/runs", self._handle_runs)
             self._app.router.add_get("/v1/runs/{run_id}", self._handle_get_run)
             self._app.router.add_get("/v1/runs/{run_id}/events", self._handle_run_events)
+            self._app.router.add_post("/v1/runs/{run_id}/approval", self._handle_run_approval)
             self._app.router.add_post("/v1/runs/{run_id}/stop", self._handle_stop_run)
             # Start background sweep to clean up orphaned (unconsumed) run streams
             sweep_task = asyncio.create_task(self._sweep_orphaned_runs())
