@@ -11,6 +11,7 @@ Covers:
 """
 
 import logging
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -18,10 +19,9 @@ from aiohttp import web
 from aiohttp.test_utils import TestClient, TestServer
 
 from gateway.config import PlatformConfig
-from api_server.server import StandaloneAPIServer
-from api_server.middleware import cors_middleware
+from gateway.platforms.api_server import APIServerAdapter, cors_middleware
 
-_MOD = "api_server.server"
+_MOD = "gateway.platforms.api_server"
 
 
 # ---------------------------------------------------------------------------
@@ -40,16 +40,16 @@ SAMPLE_JOB = {
 VALID_JOB_ID = "aabbccddeeff"
 
 
-def _make_adapter(api_key: str = "") -> StandaloneAPIServer:
+def _make_adapter(api_key: str = "") -> APIServerAdapter:
     """Create an adapter with optional API key."""
     extra = {}
     if api_key:
         extra["key"] = api_key
     config = PlatformConfig(enabled=True, extra=extra)
-    return StandaloneAPIServer(config)
+    return APIServerAdapter(config)
 
 
-def _create_app(adapter: StandaloneAPIServer) -> web.Application:
+def _create_app(adapter: APIServerAdapter) -> web.Application:
     """Create the aiohttp app with jobs routes registered."""
     app = web.Application(middlewares=[cors_middleware])
     app["api_server_adapter"] = adapter
@@ -494,6 +494,19 @@ class TestRunJob:
                 data = await resp.json()
                 assert data["job"] == triggered_job
                 mock_trigger.assert_called_once_with(VALID_JOB_ID)
+
+    @pytest.mark.asyncio
+    async def test_run_job_refuses_during_gateway_drain(self, adapter):
+        app = _create_app(adapter)
+        runner = SimpleNamespace(_draining=False, _external_drain_active=True)
+
+        with patch("gateway.run._gateway_runner_ref", lambda: runner):
+            async with TestClient(TestServer(app)) as cli:
+                resp = await cli.post(f"/api/jobs/{VALID_JOB_ID}/run")
+                payload = await resp.json()
+
+        assert resp.status == 503
+        assert payload["error"]["code"] == "gateway_draining"
 
 
 # ---------------------------------------------------------------------------
