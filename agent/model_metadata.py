@@ -1890,7 +1890,8 @@ def _query_anthropic_context_length(model: str, base_url: str, api_key: str) -> 
 
 # Known ChatGPT Codex OAuth default context windows (observed via live
 # chatgpt.com/backend-api/codex/models probe, Apr 2026). These conservative
-# defaults are used only when the live probe fails (no token, network error).
+# defaults are used when the live probe fails (no token, network error). The
+# GPT-5.6 family value also floors lagging live metadata that still reports 272K.
 #
 # The live endpoint can also advertise a larger per-slug `max_context_window`
 # (for example gpt-5.4 can expose a 1M usable window). Prefer the live value
@@ -1988,31 +1989,36 @@ def _resolve_codex_oauth_context_length(
     """Resolve a Codex OAuth model's real context window.
 
     Prefers a live probe of chatgpt.com/backend-api/codex/models (when we
-    have a bearer token), then falls back to ``_CODEX_OAUTH_CONTEXT_FALLBACK``.
+    have a bearer token), with the known GPT-5.6 window as a floor, then falls
+    back to ``_CODEX_OAUTH_CONTEXT_FALLBACK``.
     """
     model_bare = _strip_provider_prefix(model).strip()
     if not model_bare:
         return None
 
+    model_lower = model_bare.lower()
+    fallback = next((
+        ctx
+        for slug, ctx in sorted(
+            _CODEX_OAUTH_CONTEXT_FALLBACK.items(), key=lambda x: len(x[0]), reverse=True
+        )
+        if slug in model_lower
+    ), None)
+    # The Codex catalog currently underreports GPT-5.6 variants as 272K even
+    # though their usable window is 372K. Keep the curated family value as a
+    # floor; other model families continue to trust live provider metadata.
+    live_floor = (fallback or 0) if model_lower.startswith("gpt-5.6") else 0
+
     if access_token:
         live = _fetch_codex_oauth_context_lengths(access_token)
         if model_bare in live:
-            return live[model_bare]
+            return max(live[model_bare], live_floor)
         # Case-insensitive match in case casing drifts
-        model_lower = model_bare.lower()
         for slug, ctx in live.items():
             if slug.lower() == model_lower:
-                return ctx
+                return max(ctx, live_floor)
 
-    # Fallback: longest-key-first substring match over hardcoded defaults.
-    model_lower = model_bare.lower()
-    for slug, ctx in sorted(
-        _CODEX_OAUTH_CONTEXT_FALLBACK.items(), key=lambda x: len(x[0]), reverse=True
-    ):
-        if slug in model_lower:
-            return ctx
-
-    return None
+    return fallback
 
 
 def _resolve_nous_context_length(

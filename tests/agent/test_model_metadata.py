@@ -512,6 +512,35 @@ class TestCodexOAuthContextLength:
         assert ctx_55 == 272_000
         assert ctx_54 == 1_000_000
 
+    def test_live_probe_cannot_underreport_gpt_56_context_window(self):
+        """Lagging Codex metadata must not shrink GPT-5.6 below 372K."""
+        from agent.model_metadata import get_model_context_length
+
+        fake_response = MagicMock()
+        fake_response.status_code = 200
+        fake_response.json.return_value = {
+            "models": [{
+                "slug": "gpt-5.6-sol",
+                "context_window": 272_000,
+                "max_context_window": 272_000,
+            }]
+        }
+
+        with patch("agent.model_metadata.requests.get", return_value=fake_response), \
+             patch("agent.model_metadata.get_cached_context_length", return_value=None), \
+             patch("agent.model_metadata.save_context_length") as mock_save:
+            ctx = get_model_context_length(
+                model="gpt-5.6-sol",
+                base_url="https://chatgpt.com/backend-api/codex",
+                api_key="fake-token",
+                provider="openai-codex",
+            )
+
+        assert ctx == 372_000
+        mock_save.assert_called_once_with(
+            "gpt-5.6-sol", "https://chatgpt.com/backend-api/codex", 372_000
+        )
+
     def test_live_probe_falls_back_to_context_window_when_max_missing(self):
         """Older Codex model entries without max_context_window still resolve
         from context_window.
