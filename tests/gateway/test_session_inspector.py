@@ -80,7 +80,7 @@ def _agent():
         session_cache_write_tokens=50,
         session_reasoning_tokens=75,
         session_api_calls=4,
-        context_compressor=SimpleNamespace(context_length=272000, last_prompt_tokens=42000),
+        context_compressor=SimpleNamespace(context_length=372000, last_prompt_tokens=42000),
     )
 
 
@@ -108,8 +108,8 @@ def test_inspector_reports_runtime_usage_without_private_tool_payloads(monkeypat
             "available": True,
             "categories": [{"id": "conversation", "label": "Conversation", "tokens": 1000}],
             "context_used": 42000,
-            "context_max": 272000,
-            "context_percent": 15,
+            "context_max": 372000,
+            "context_percent": 11,
         },
         lineage_ids=["sess-root", "sess-inspect"],
     )
@@ -119,7 +119,7 @@ def test_inspector_reports_runtime_usage_without_private_tool_payloads(monkeypat
     assert payload["runtime"]["endpoint"] == "https://example.test/backend-api/codex"
     assert payload["execution"]["node_id"] == "dev-win01"
     assert payload["usage"]["context_used"] == 42000
-    assert payload["usage"]["context_max"] == 272000
+    assert payload["usage"]["context_max"] == 372000
     assert payload["latest_turn"]["tool_calls"] == [{
         "call_id": "call-1",
         "name": "terminal",
@@ -177,8 +177,8 @@ async def test_session_inspector_endpoint_uses_live_agent(monkeypatch):
         lambda *_: {
             "categories": [{"id": "skills", "label": "Skills", "tokens": 200}],
             "context_used": 42000,
-            "context_max": 272000,
-            "context_percent": 15,
+            "context_max": 372000,
+            "context_percent": 11,
             "estimated_total": 41000,
             "model": "gpt-5.6-sol",
         },
