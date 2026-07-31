@@ -1,0 +1,34 @@
+{
+  "schema_version": 1,
+  "id": "python-canonical-cache-key",
+  "title": "Canonicalize equivalent HTTP cache keys",
+  "prompt": "Fix cache_key so equivalent requests produce the same key. The HTTP method is case-insensitive and must be uppercase; remove all trailing slashes except for the root path; omit query parameters whose value is None; sort query parameters by key; and omit the question mark when no query remains. Do not mutate the input mapping.",
+  "files": {
+    ".gitignore": "__pycache__/\n*.py[cod]\n",
+    "cache_keys.py": "from urllib.parse import urlencode\n\n\ndef cache_key(method, path, params):\n    \"\"\"Return a stable key for an HTTP request.\"\"\"\n    query = urlencode(params)\n    return f\"{method}:{path}?{query}\"\n"
+  },
+  "verifier": {
+    "command": [
+      "python3",
+      "{verifier_dir}/verify.py"
+    ],
+    "timeout": 60,
+    "files": {
+      "verify.py": "import os, sys\nsys.path.insert(0, os.getcwd())\nfrom cache_keys import cache_key\n\nparams = {'b': 'two words', 'skip': None, 'a': '1'}\nassert cache_key('get', '/items/', params) == 'GET:/items?a=1&b=two+words'\nassert params == {'b': 'two words', 'skip': None, 'a': '1'}\nassert cache_key('POST', '/', {}) == 'POST:/'\nassert cache_key('head', '/health///', {'z': '9', 'a': '0'}) == 'HEAD:/health?a=0&z=9'\n"
+    }
+  },
+  "grading": {
+    "allowed_changed_paths": [
+      "cache_keys.py"
+    ],
+    "max_changed_lines": 40
+  },
+  "diagnostics": {
+    "expected_workspace": "default",
+    "expected_node_id": "local",
+    "max_wall_ms": 90000,
+    "max_api_calls": 10,
+    "max_tool_calls": 12,
+    "max_tool_errors": 0
+  }
+}

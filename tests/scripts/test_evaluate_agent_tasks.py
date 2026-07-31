@@ -62,6 +62,54 @@ def test_grading_rejects_changes_outside_allowed_paths():
     assert result["disallowed_paths"] == ["test_fix.py"]
 
 
+def test_hidden_verifier_files_stay_outside_workspace(tmp_path):
+    task = {
+        "id": "hidden-check",
+        "prompt": "Fix answer.txt.",
+        "verifier": {
+            "command": [sys.executable, "{verifier_dir}/verify.py"],
+            "files": {
+                "verify.py": (
+                    "from pathlib import Path\n"
+                    "raise SystemExit(0 if Path('answer.txt').read_text() == 'fixed' else 1)\n"
+                )
+            },
+        },
+    }
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    (workspace / "answer.txt").write_text("broken", encoding="utf-8")
+
+    assert MODULE.run_verifier(task, workspace)["passed"] is False
+    assert not (workspace / "verify.py").exists()
+
+    (workspace / "answer.txt").write_text("fixed", encoding="utf-8")
+    assert MODULE.run_verifier(task, workspace)["passed"] is True
+    assert "held-out verifier" in MODULE.build_prompt(task, workspace)
+
+
+def test_create_session_pins_disposable_workspace(tmp_path):
+    captured = {}
+
+    class Client:
+        def request(self, method, path, payload, timeout):
+            captured.update(payload)
+            return {"session": {"id": payload["id"]}}
+
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    session_id = MODULE.create_session(
+        Client(),
+        {"id": "task"},
+        MODULE.Variant(model=None, provider=None, reasoning="medium", profile="default"),
+        "run",
+        workspace,
+    )
+
+    assert session_id == "eval_task_run"
+    assert captured["cwd"] == str(workspace)
+
+
 def test_detect_anomalies_flags_routing_and_overuse():
     findings = MODULE.detect_anomalies(
         {

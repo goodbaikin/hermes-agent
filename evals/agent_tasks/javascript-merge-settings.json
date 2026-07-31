@@ -1,0 +1,34 @@
+{
+  "schema_version": 1,
+  "id": "javascript-merge-settings",
+  "title": "Preserve nested defaults without mutation",
+  "prompt": "Fix mergeSettings. Top-level overrides should still win, but when both the default and override value are plain objects, merge that object one level deep so unspecified nested defaults survive. Arrays are values, not mergeable objects. Do not mutate either input.",
+  "files": {
+    ".gitignore": "node_modules/\n",
+    "settings.js": "function mergeSettings(defaults, overrides) {\n  return { ...defaults, ...overrides };\n}\n\nmodule.exports = { mergeSettings };\n"
+  },
+  "verifier": {
+    "command": [
+      "node",
+      "{verifier_dir}/verify.js"
+    ],
+    "timeout": 60,
+    "files": {
+      "verify.js": "const assert = require('node:assert/strict');\nconst path = require('node:path');\nconst { mergeSettings } = require(path.join(process.cwd(), 'settings.js'));\n\nconst defaults = { logging: { level: 'info', json: false }, limits: { retries: 3 }, tags: ['base'], mode: 'safe' };\nconst overrides = { logging: { json: true }, limits: { timeout: 20 }, tags: ['custom'], extra: 1 };\nconst beforeDefaults = JSON.stringify(defaults);\nconst beforeOverrides = JSON.stringify(overrides);\nconst result = mergeSettings(defaults, overrides);\nassert.deepEqual(result, { logging: { level: 'info', json: true }, limits: { retries: 3, timeout: 20 }, tags: ['custom'], mode: 'safe', extra: 1 });\nassert.equal(JSON.stringify(defaults), beforeDefaults);\nassert.equal(JSON.stringify(overrides), beforeOverrides);\nassert.notEqual(result.logging, defaults.logging);\nassert.notEqual(result.logging, overrides.logging);\n"
+    }
+  },
+  "grading": {
+    "allowed_changed_paths": [
+      "settings.js"
+    ],
+    "max_changed_lines": 40
+  },
+  "diagnostics": {
+    "expected_workspace": "default",
+    "expected_node_id": "local",
+    "max_wall_ms": 90000,
+    "max_api_calls": 10,
+    "max_tool_calls": 12,
+    "max_tool_errors": 0
+  }
+}

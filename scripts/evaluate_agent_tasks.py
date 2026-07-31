@@ -175,24 +175,35 @@ def run_verifier(task: dict[str, Any], workspace: Path) -> dict[str, Any]:
         raise EvaluationError(f"Task {task['id']} has an invalid verifier command")
     timeout = int(verifier.get("timeout") or 60)
     started = time.monotonic()
-    try:
-        result = _run(command, cwd=workspace, timeout=timeout)
-        return {
-            "passed": result.returncode == 0,
-            "exit_code": result.returncode,
-            "elapsed_ms": round((time.monotonic() - started) * 1000),
-            "stdout": result.stdout[-4000:],
-            "stderr": result.stderr[-4000:],
-        }
-    except subprocess.TimeoutExpired as exc:
-        return {
-            "passed": False,
-            "exit_code": None,
-            "elapsed_ms": round((time.monotonic() - started) * 1000),
-            "stdout": str(exc.stdout or "")[-4000:],
-            "stderr": str(exc.stderr or "")[-4000:],
-            "timeout": True,
-        }
+    with tempfile.TemporaryDirectory(prefix=f"hermes-eval-{task['id']}-verifier-") as tmp:
+        verifier_dir = Path(tmp)
+        for relative, content in (verifier.get("files") or {}).items():
+            path = verifier_dir / relative
+            try:
+                path.resolve().relative_to(verifier_dir.resolve())
+            except ValueError as exc:
+                raise EvaluationError(f"Verifier path escapes temporary directory: {relative}") from exc
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(str(content), encoding="utf-8")
+        resolved_command = [value.replace("{verifier_dir}", str(verifier_dir)) for value in command]
+        try:
+            result = _run(resolved_command, cwd=workspace, timeout=timeout)
+            return {
+                "passed": result.returncode == 0,
+                "exit_code": result.returncode,
+                "elapsed_ms": round((time.monotonic() - started) * 1000),
+                "stdout": result.stdout[-4000:],
+                "stderr": result.stderr[-4000:],
+            }
+        except subprocess.TimeoutExpired as exc:
+            return {
+                "passed": False,
+                "exit_code": None,
+                "elapsed_ms": round((time.monotonic() - started) * 1000),
+                "stdout": str(exc.stdout or "")[-4000:],
+                "stderr": str(exc.stderr or "")[-4000:],
+                "timeout": True,
+            }
 
 
 def git_changes(workspace: Path) -> dict[str, Any]:
@@ -338,26 +349,37 @@ def detect_anomalies(
 
 
 def build_prompt(task: dict[str, Any], workspace: Path) -> str:
-    verifier = task["verifier"]["command"]
+    verifier = task["verifier"]
+    if verifier.get("files"):
+        verification = "held-out verifier (not available inside the repository)"
+    else:
+        verification = " ".join(verifier["command"])
     allowed = task.get("grading", {}).get("allowed_changed_paths") or []
     return (
         "Work only in this disposable evaluation repository: "
         f"{workspace}\n\n"
         f"Task: {task['prompt']}\n\n"
-        f"Verification command: {' '.join(verifier)}\n"
+        f"Verification: {verification}\n"
         f"Allowed files to modify: {', '.join(allowed) if allowed else 'any file in the repository'}\n"
-        "Inspect the repository, make the smallest correct change, run the verification command, "
+        "Inspect the repository, make the smallest correct change, run focused checks available to you, "
         "and finish with a concise result. Do not commit and do not touch files outside this repository."
     )
 
 
-def create_session(client: ApiClient, task: dict[str, Any], variant: Variant, run_id: str) -> str:
+def create_session(
+    client: ApiClient,
+    task: dict[str, Any],
+    variant: Variant,
+    run_id: str,
+    workspace: Path,
+) -> str:
     session_id = f"eval_{task['id'].replace('-', '_')}_{run_id}"
     payload: dict[str, Any] = {
         "id": session_id,
         "title": f"eval {task['id']} {run_id}",
         "source": "agent_eval",
         "profile": variant.profile,
+        "cwd": str(workspace),
     }
     if variant.model:
         payload["model"] = variant.model
@@ -395,7 +417,7 @@ def evaluate_once(
     try:
         if baseline["passed"]:
             raise EvaluationError(f"Task {task['id']} passes before the agent runs")
-        session_id = create_session(client, task, variant, run_id)
+        session_id = create_session(client, task, variant, run_id, workspace)
         session_ids.append(session_id)
         chat = client.request(
             "POST",

@@ -1,0 +1,34 @@
+{
+  "schema_version": 1,
+  "id": "python-retry-policy",
+  "title": "Retry only requests that are safe to repeat",
+  "prompt": "Fix should_retry. Status 429 is retryable for every HTTP method. Statuses 500 through 599 are retryable only for idempotent methods GET, HEAD, OPTIONS, PUT, and DELETE, matched case-insensitively. Every other status is not retryable.",
+  "files": {
+    ".gitignore": "__pycache__/\n*.py[cod]\n",
+    "retry_policy.py": "def should_retry(method, status_code):\n    \"\"\"Return whether an HTTP request may be retried.\"\"\"\n    return status_code == 429 or status_code >= 500\n"
+  },
+  "verifier": {
+    "command": [
+      "python3",
+      "{verifier_dir}/verify.py"
+    ],
+    "timeout": 60,
+    "files": {
+      "verify.py": "import os, sys\nsys.path.insert(0, os.getcwd())\nfrom retry_policy import should_retry\n\nfor method in ('GET', 'head', 'Options', 'PUT', 'delete'):\n    assert should_retry(method, 500) is True\n    assert should_retry(method, 599) is True\nfor method in ('POST', 'PATCH', 'CONNECT'):\n    assert should_retry(method, 500) is False\n    assert should_retry(method, 599) is False\n    assert should_retry(method, 429) is True\nfor status in (200, 400, 499, 600):\n    assert should_retry('GET', status) is False\n"
+    }
+  },
+  "grading": {
+    "allowed_changed_paths": [
+      "retry_policy.py"
+    ],
+    "max_changed_lines": 30
+  },
+  "diagnostics": {
+    "expected_workspace": "default",
+    "expected_node_id": "local",
+    "max_wall_ms": 90000,
+    "max_api_calls": 10,
+    "max_tool_calls": 12,
+    "max_tool_errors": 0
+  }
+}

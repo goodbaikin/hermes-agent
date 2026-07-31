@@ -1,5 +1,7 @@
 """Compression-continuation routing tests for API session chat."""
 
+from pathlib import Path
+
 import pytest
 from aiohttp import web
 from aiohttp.test_utils import TestClient, TestServer
@@ -8,9 +10,10 @@ from api_server.handlers.session_chat import handle_session_chat
 
 
 class _LineageDB:
-    def __init__(self):
+    def __init__(self, cwd=""):
         self.history_requests = []
         self.ensure_requests = []
+        self.cwd = cwd
 
     def resolve_session_id(self, session_id):
         return session_id
@@ -25,6 +28,7 @@ class _LineageDB:
                 "title": "continued",
                 "profile": "webui-lite-eng",
                 "model": "test-model",
+                "cwd": self.cwd,
             }
         if session_id == "root-session":
             return {
@@ -44,8 +48,10 @@ class _LineageDB:
 
 
 @pytest.mark.asyncio
-async def test_chat_to_compressed_root_runs_on_current_tip():
-    db = _LineageDB()
+async def test_chat_to_compressed_root_runs_on_current_tip(tmp_path):
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    db = _LineageDB(str(workspace))
     created = []
 
     class _Agent:
@@ -55,10 +61,16 @@ async def test_chat_to_compressed_root_runs_on_current_tip():
         session_total_tokens = 12
         _session_db = None
 
-        def run_conversation(self, user_content, conversation_history, persist_user_message):
+        def run_conversation(self, user_content, conversation_history, persist_user_message, task_id):
+            from agent.runtime_cwd import resolve_agent_cwd
+            from tools.terminal_tool import get_session_cwd
+
             assert user_content == "next turn"
             assert persist_user_message == "next turn"
             assert conversation_history == [{"role": "user", "content": "tip history"}]
+            assert task_id == "tip-session"
+            assert get_session_cwd(task_id) == str(workspace)
+            assert resolve_agent_cwd() == Path(workspace)
             return {
                 "final_response": "ok",
                 "completed": True,
