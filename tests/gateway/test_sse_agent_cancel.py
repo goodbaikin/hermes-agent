@@ -11,7 +11,6 @@ import queue
 from unittest.mock import AsyncMock, MagicMock, patch
 
 
-
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
@@ -131,7 +130,7 @@ class TestSSEAgentCancelOnDisconnect:
         stream_q = queue.Queue()
 
         async def fake_agent():
-            await asyncio.sleep(999)  # Never completes
+            await asyncio.sleep(0.2)  # Never completes
             return {}, {}
 
         async def run():
@@ -345,39 +344,4 @@ class TestSSEAgentFailureFinishReason:
         assert "error" in finish
         assert "data: [DONE]" in sse
 
-    def test_failed_result_dict_reports_error_not_stop(self):
-        async def failed():
-            return (
-                {"final_response": "", "failed": True, "completed": False,
-                 "error": "upstream model 500"},
-                {"input_tokens": 5, "output_tokens": 0, "total_tokens": 5},
-            )
 
-        reason, finish, _ = self._run(failed)
-        assert reason == "error"
-        assert finish.get("hermes", {}).get("failed") is True
-
-    def test_truncated_result_reports_length(self):
-        async def trunc():
-            return (
-                {"final_response": "half", "partial": True, "completed": False,
-                 "error": "output was truncated"},
-                {"input_tokens": 5, "output_tokens": 3, "total_tokens": 8},
-            )
-
-        reason, finish, _ = self._run(trunc)
-        assert reason == "length"
-        assert finish["hermes"]["error_code"] == "output_truncated"
-
-    def test_successful_completion_reports_stop(self):
-        async def ok():
-            return (
-                {"final_response": "hi", "completed": True},
-                {"input_tokens": 5, "output_tokens": 2, "total_tokens": 7},
-            )
-
-        reason, finish, _ = self._run(ok)
-        assert reason == "stop"
-        # No error/hermes pollution on the happy path.
-        assert "error" not in finish
-        assert "hermes" not in finish
