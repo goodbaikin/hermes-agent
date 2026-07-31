@@ -227,15 +227,30 @@ def _find_canonical_match(command: str, canonical_commands: list[str]) -> Option
     """Return ``(canonical, trailing_args)`` for the first detected command."""
 
     segments = _split_segment_tokens(command)
+    if "\\" in command:
+        for segment in _split_segment_tokens(command, posix=False):
+            if segment not in segments:
+                segments.append(segment)
     for canonical in canonical_commands:
         needle = _canonical_tokens(canonical)
         if not needle:
             continue
         for tokens in segments:
             candidate_tokens = _strip_command_prefix(tokens)
-            for candidate in _equivalent_needles(needle):
-                if candidate_tokens[:len(candidate)] == candidate:
-                    return canonical, candidate_tokens[len(candidate):]
+            spellings = [candidate_tokens]
+            if candidate_tokens:
+                executable = candidate_tokens[0].replace("\\", "/").rsplit("/", 1)[-1]
+                lowered = executable.lower()
+                for suffix in (".exe", ".cmd", ".bat"):
+                    if lowered.endswith(suffix):
+                        executable = executable[:-len(suffix)].lower()
+                        break
+                if executable != candidate_tokens[0]:
+                    spellings.append([executable, *candidate_tokens[1:]])
+            for spelling in spellings:
+                for candidate in _equivalent_needles(needle):
+                    if spelling[:len(candidate)] == candidate:
+                        return canonical, spelling[len(candidate):]
     return None
 
 

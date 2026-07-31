@@ -146,6 +146,7 @@ def _write_usage_file(path: Optional[str], result: dict, failure: Optional[str] 
             "reasoning_tokens": result.get("reasoning_tokens"),
             "total_tokens": result.get("total_tokens"),
             "api_calls": result.get("api_calls"),
+            "verification_stop_nudges": result.get("verification_stop_nudges", 0),
             "model": result.get("model"),
             "provider": result.get("provider"),
             "session_id": result.get("session_id"),
@@ -441,6 +442,7 @@ def _run_agent(
         agent.tool_gen_callback = None
 
         result = agent.run_conversation(prompt)
+        result["verification_stop_nudges"] = getattr(agent, "_verification_stop_nudges", 0)
         return (result.get("final_response") or "", result)
     finally:
         # Ordering deliberately mirrors gateway/run.py:_cleanup_agent_resources,
