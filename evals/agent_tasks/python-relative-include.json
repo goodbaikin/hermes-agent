@@ -1,0 +1,34 @@
+{
+  "schema_version": 1,
+  "id": "python-relative-include",
+  "title": "Resolve includes relative to their config file",
+  "prompt": "Fix load_config so a relative include path is resolved relative to the configuration file that declares it, not the process working directory. Absolute include paths must continue to work. Included values are the base and values in the declaring file override them. Do not expose the include key in the returned mapping.",
+  "files": {
+    ".gitignore": "__pycache__/\n*.py[cod]\n",
+    "config_loader.py": "import json\nfrom pathlib import Path\n\n\ndef load_config(path):\n    \"\"\"Load a JSON config with one optional include.\"\"\"\n    data = json.loads(Path(path).read_text(encoding=\"utf-8\"))\n    include = data.pop(\"include\", None)\n    if include is None:\n        return data\n    base = json.loads(Path(include).read_text(encoding=\"utf-8\"))\n    base.update(data)\n    return base\n"
+  },
+  "verifier": {
+    "command": [
+      "python3",
+      "{verifier_dir}/verify.py"
+    ],
+    "timeout": 60,
+    "files": {
+      "verify.py": "import json, os, sys, tempfile\nfrom pathlib import Path\nsys.path.insert(0, os.getcwd())\nfrom config_loader import load_config\n\nwith tempfile.TemporaryDirectory() as td, tempfile.TemporaryDirectory() as other:\n    root = Path(td)\n    (root / 'base.json').write_text(json.dumps({'host': 'base', 'port': 80}), encoding='utf-8')\n    child = root / 'child.json'\n    child.write_text(json.dumps({'include': 'base.json', 'port': 443}), encoding='utf-8')\n    previous = os.getcwd()\n    os.chdir(other)\n    try:\n        assert load_config(child) == {'host': 'base', 'port': 443}\n        absolute = root / 'absolute.json'\n        absolute.write_text(json.dumps({'include': str(root / 'base.json'), 'host': 'local'}), encoding='utf-8')\n        assert load_config(absolute) == {'host': 'local', 'port': 80}\n    finally:\n        os.chdir(previous)\n"
+    }
+  },
+  "grading": {
+    "allowed_changed_paths": [
+      "config_loader.py"
+    ],
+    "max_changed_lines": 30
+  },
+  "diagnostics": {
+    "expected_workspace": "default",
+    "expected_node_id": "local",
+    "max_wall_ms": 90000,
+    "max_api_calls": 10,
+    "max_tool_calls": 12,
+    "max_tool_errors": 0
+  }
+}

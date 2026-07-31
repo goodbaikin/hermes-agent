@@ -5,6 +5,7 @@ import json
 import logging
 import time
 import uuid
+from contextlib import contextmanager
 from typing import Any, Dict, List, Optional, Tuple
 
 from aiohttp import web
@@ -50,6 +51,27 @@ def _agent_session_id(agent: Any, fallback: str) -> str:
     except Exception:
         current = None
     return current if isinstance(current, str) and current else fallback
+
+
+@contextmanager
+def _session_runtime_context(session: Dict[str, Any], session_id: str):
+    from gateway.session_context import clear_session_vars, set_session_vars
+    from tools.terminal_tool import register_task_env_overrides
+
+    cwd = str(session.get("cwd") or "")
+    tokens = set_session_vars(
+        platform="api_server",
+        session_id=session_id,
+        profile=str(session.get("profile") or ""),
+        cwd=cwd,
+        async_delivery=False,
+    )
+    try:
+        if cwd:
+            register_task_env_overrides(session_id, {"cwd": cwd})
+        yield
+    finally:
+        clear_session_vars(tokens)
 
 
 async def handle_session_chat(
@@ -107,29 +129,31 @@ async def handle_session_chat(
     loop = asyncio.get_event_loop()
 
     def _run():
-        agent = create_agent(
-            ephemeral_system_prompt=system_message,
-            session_id=session_id,
-            profile=session.get("profile"),
-        )
-        agent._session_db = db  # Enable session persistence
-        if register_active_session_agent is not None:
-            try:
-                register_active_session_agent(session_id, agent)
-            except Exception:
-                logger.debug("Failed to register active session agent %s", session_id, exc_info=True)
-        result = agent.run_conversation(
-            user_content,
-            conversation_history=history,
-            persist_user_message=persist_text,
-        )
-        actual_session_id = _agent_session_id(agent, session_id)
-        usage = {
-            "input_tokens": _safe_int(getattr(agent, "session_prompt_tokens", 0)),
-            "output_tokens": _safe_int(getattr(agent, "session_completion_tokens", 0)),
-            "total_tokens": _safe_int(getattr(agent, "session_total_tokens", 0)),
-        }
-        return result, usage, actual_session_id
+        with _session_runtime_context(session, session_id):
+            agent = create_agent(
+                ephemeral_system_prompt=system_message,
+                session_id=session_id,
+                profile=session.get("profile"),
+            )
+            agent._session_db = db  # Enable session persistence
+            if register_active_session_agent is not None:
+                try:
+                    register_active_session_agent(session_id, agent)
+                except Exception:
+                    logger.debug("Failed to register active session agent %s", session_id, exc_info=True)
+            result = agent.run_conversation(
+                user_content,
+                conversation_history=history,
+                persist_user_message=persist_text,
+                task_id=session_id,
+            )
+            actual_session_id = _agent_session_id(agent, session_id)
+            usage = {
+                "input_tokens": _safe_int(getattr(agent, "session_prompt_tokens", 0)),
+                "output_tokens": _safe_int(getattr(agent, "session_completion_tokens", 0)),
+                "total_tokens": _safe_int(getattr(agent, "session_total_tokens", 0)),
+            }
+            return result, usage, actual_session_id
 
     run_task = None
     try:
@@ -356,27 +380,29 @@ async def handle_session_chat_stream(
 
     async def _run_agent_task():
         def _run():
-            agent = create_agent(
-                ephemeral_system_prompt=system_message,
-                session_id=session_id,
-                stream_delta_callback=_on_delta,
-                tool_progress_callback=_on_tool_progress,
-                tool_start_callback=None,  # tool.started is handled by tool_progress_callback to avoid double-fire
-                tool_complete_callback=_make_tool_complete_callback(run_id, loop),
-                profile=session.get("profile"),
-            )
-            agent._session_db = db  # Enable session persistence
-            agent_ref[0] = agent
-            if register_active_session_agent is not None:
-                try:
-                    register_active_session_agent(session_id, agent)
-                except Exception:
-                    logger.debug("Failed to register active session agent %s", session_id, exc_info=True)
-            return agent.run_conversation(
-                user_content,
-                conversation_history=history,
-                persist_user_message=persist_text,
-            )
+            with _session_runtime_context(session, session_id):
+                agent = create_agent(
+                    ephemeral_system_prompt=system_message,
+                    session_id=session_id,
+                    stream_delta_callback=_on_delta,
+                    tool_progress_callback=_on_tool_progress,
+                    tool_start_callback=None,  # tool.started is handled by tool_progress_callback to avoid double-fire
+                    tool_complete_callback=_make_tool_complete_callback(run_id, loop),
+                    profile=session.get("profile"),
+                )
+                agent._session_db = db  # Enable session persistence
+                agent_ref[0] = agent
+                if register_active_session_agent is not None:
+                    try:
+                        register_active_session_agent(session_id, agent)
+                    except Exception:
+                        logger.debug("Failed to register active session agent %s", session_id, exc_info=True)
+                return agent.run_conversation(
+                    user_content,
+                    conversation_history=history,
+                    persist_user_message=persist_text,
+                    task_id=session_id,
+                )
 
         import contextvars
         ctx = contextvars.copy_context()

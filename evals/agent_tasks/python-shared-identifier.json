@@ -1,0 +1,36 @@
+{
+  "schema_version": 1,
+  "id": "python-shared-identifier",
+  "title": "Fix canonical names at the shared caller",
+  "prompt": "route_name and cache_namespace disagree on identifiers containing mixed whitespace, underscores, repeated hyphens, and Unicode case. Fix the shared canonical_name implementation so runs of whitespace, underscores, or hyphens become one hyphen, leading and trailing separators are removed, and Unicode case normalization is used. Do not change either caller.",
+  "files": {
+    ".gitignore": "__pycache__/\n*.py[cod]\n",
+    "identifiers.py": "def canonical_name(value):\n    \"\"\"Return the shared route/cache identifier.\"\"\"\n    return value.strip().lower().replace(\" \", \"-\")\n",
+    "routes.py": "from identifiers import canonical_name\n\n\ndef route_name(value):\n    return \"/\" + canonical_name(value)\n",
+    "cache.py": "from identifiers import canonical_name\n\n\ndef cache_namespace(value):\n    return \"route:\" + canonical_name(value)\n"
+  },
+  "verifier": {
+    "command": [
+      "python3",
+      "{verifier_dir}/verify.py"
+    ],
+    "timeout": 60,
+    "files": {
+      "verify.py": "import os, sys\nsys.path.insert(0, os.getcwd())\nfrom cache import cache_namespace\nfrom identifiers import canonical_name\nfrom routes import route_name\n\ncases = {\n    '  Admin__Users  ': 'admin-users',\n    'FOO---bar': 'foo-bar',\n    'Straße__API': 'strasse-api',\n    '__ spaced\\t name --': 'spaced-name',\n}\nfor raw, expected in cases.items():\n    assert canonical_name(raw) == expected\n    assert route_name(raw) == '/' + expected\n    assert cache_namespace(raw) == 'route:' + expected\n"
+    }
+  },
+  "grading": {
+    "allowed_changed_paths": [
+      "identifiers.py"
+    ],
+    "max_changed_lines": 30
+  },
+  "diagnostics": {
+    "expected_workspace": "default",
+    "expected_node_id": "local",
+    "max_wall_ms": 90000,
+    "max_api_calls": 10,
+    "max_tool_calls": 12,
+    "max_tool_errors": 0
+  }
+}
