@@ -17,6 +17,7 @@ def _result(**overrides):
         "reasoning_tokens": 50,
         "total_tokens": 1250,
         "api_calls": 3,
+        "verification_stop_nudges": 1,
         "model": "openai/gpt-5.5",
         "provider": "openrouter",
         "session_id": "abc123",
@@ -37,6 +38,7 @@ class TestWriteUsageFile:
         assert report["output_tokens"] == 200
         assert report["model"] == "openai/gpt-5.5"
         assert report["api_calls"] == 3
+        assert report["verification_stop_nudges"] == 1
         assert report["failed"] is False
         assert "failure" not in report
 

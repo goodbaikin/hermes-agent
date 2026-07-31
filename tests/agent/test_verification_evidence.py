@@ -84,6 +84,27 @@ def test_shell_wrappers_match_but_echo_does_not(tmp_path, monkeypatch):
 
 
 
+def test_path_qualified_canonical_executables_are_matched(tmp_path, monkeypatch):
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path / ".hermes"))
+    _python_project(tmp_path)
+
+    commands = (
+        f"{tmp_path}/.venv/bin/pytest -q tests/test_widget.py",
+        f"{tmp_path}/.venv/bin/python -m pytest -q tests/test_widget.py",
+        r"venv\Scripts\pytest.exe -q tests\test_widget.py",
+    )
+    for command in commands:
+        evidence = classify_verification_command(
+            command,
+            cwd=tmp_path,
+            session_id="s1",
+            exit_code=0,
+        )
+        assert evidence is not None, command
+        assert evidence.canonical_command == "pytest"
+        assert evidence.scope == "targeted"
+
+
 def test_temp_script_records_ad_hoc_evidence_without_canonical_suite(tmp_path, monkeypatch):
     monkeypatch.setenv("HERMES_HOME", str(tmp_path / ".hermes"))
     (tmp_path / "package.json").write_text("{}", encoding="utf-8")
