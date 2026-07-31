@@ -1304,7 +1304,15 @@ def handle_function_call(
         # to remote nodes based on workspace configuration.
         try:
             from agent.workspace_router import route_tool_call
-            routed_result = route_tool_call(function_name, function_args, task_id=task_id, user_task=user_task)
+            routed_result = None
+            if function_name not in {
+                "terminal",
+                "read_file",
+                "write_file",
+                "patch",
+                "search_files",
+            }:
+                routed_result = route_tool_call(function_name, function_args, task_id=task_id, user_task=user_task)
             if routed_result is not None:
                 # Tool was routed to a remote node — return result directly
                 # Still fire post_tool_call hooks for observability

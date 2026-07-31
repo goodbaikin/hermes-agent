@@ -8,7 +8,7 @@ import os
 import posixpath
 import sys
 import threading
-from pathlib import Path, PurePosixPath
+from pathlib import Path, PurePosixPath, PureWindowsPath
 
 from agent.file_safety import get_read_block_error
 from tools.binary_extensions import has_binary_extension
@@ -17,6 +17,7 @@ from tools.file_operations import (
     normalize_read_pagination,
     normalize_search_pagination,
 )
+from tools.node_file_operations import NodeFileOperations
 from tools import file_state
 from agent.redact import redact_sensitive_text
 
@@ -148,7 +149,7 @@ _BLOCKED_DEVICE_PATHS = frozenset({
 })
 
 
-def _resolve_path(filepath: str, task_id: str = "default") -> Path | PurePosixPath:
+def _resolve_path(filepath: str, task_id: str = "default") -> Path | PurePosixPath | PureWindowsPath:
     """Resolve a path relative to TERMINAL_CWD (the worktree base directory)
     instead of the main repository root.
     """
@@ -274,21 +275,36 @@ def _authoritative_workspace_root(task_id: str = "default") -> str | None:
 
     Resolution:
 
-      1. The session's own cwd RECORD (``terminal_tool.get_session_cwd``) —
+      1. The active remote workspace directory, when this profile routes file
+         tools through a node.
+      2. The session's own cwd RECORD (``terminal_tool.get_session_cwd``) —
          written on every completed terminal command and seeded by workspace
          registration, keyed by the raw session id. Because the record is
          per-session, one session's ``cd`` can never leak into another
          session's resolution.
-      2. A registered task/session cwd override (TUI/Desktop/ACP sessions
+      3. A registered task/session cwd override (TUI/Desktop/ACP sessions
          register a raw-keyed cwd before any tool runs). Normally already
          mirrored into the record at registration; kept as a direct fallback
          so a cleared/never-written record still resolves the workspace.
-      3. A sentinel-free absolute ``$TERMINAL_CWD`` (the worktree path set by
+      4. A sentinel-free absolute ``$TERMINAL_CWD`` (the worktree path set by
          ``cli.py``/``main.py`` for ``-w`` sessions).
 
     Returns ``None`` only when there is genuinely no reliable anchor, in which
     case callers fall back to the process cwd.
     """
+    try:
+        from agent.workspace_router import (
+            _get_workspace_workdir,
+            should_route_to_node,
+        )
+
+        if should_route_to_node("read_file"):
+            remote_root = _get_workspace_workdir()
+            if remote_root:
+                return remote_root
+    except Exception:
+        pass
+
     try:
         from tools.terminal_tool import get_session_cwd
 
@@ -361,7 +377,9 @@ def _resolve_base_dir(
     return base.resolve()
 
 
-def _resolve_path_for_task(filepath: str, task_id: str = "default") -> Path | PurePosixPath:
+def _resolve_path_for_task(
+    filepath: str, task_id: str = "default"
+) -> Path | PurePosixPath | PureWindowsPath:
     """Resolve *filepath* against the task's absolute base directory.
 
     See :func:`_resolve_base_dir` for how the base is chosen. Absolute input
@@ -371,6 +389,30 @@ def _resolve_path_for_task(filepath: str, task_id: str = "default") -> Path | Pu
     translated to ``C:\\Users\\...`` before resolution so file tools don't
     treat them as relative ``\\c\\Users\\...`` under the process cwd.
     """
+    try:
+        from agent.workspace_router import (
+            _get_workspace_workdir,
+            should_route_to_node,
+        )
+
+        remote_node_id = should_route_to_node("read_file")
+        remote_root = _get_workspace_workdir() if remote_node_id else None
+    except Exception:
+        remote_node_id = None
+        remote_root = None
+    if remote_node_id and remote_root:
+        import ntpath
+
+        if ntpath.isabs(remote_root):
+            candidate = PureWindowsPath(filepath)
+            if candidate.is_absolute():
+                return candidate
+            return PureWindowsPath(remote_root) / candidate
+        candidate = PurePosixPath(filepath)
+        if candidate.is_absolute():
+            return candidate
+        return PurePosixPath(remote_root) / candidate
+
     container_paths = _uses_container_paths(task_id)
     if container_paths:
         expanded = _expand_tilde(filepath)
@@ -925,21 +967,40 @@ def _is_internal_file_tool_content(content: str) -> bool:
     )
 
 
-def _get_file_ops(task_id: str = "default") -> ShellFileOperations:
-    """Get or create ShellFileOperations for a terminal environment.
+def _get_file_ops(
+    task_id: str = "default",
+) -> ShellFileOperations | NodeFileOperations:
+    """Get or create FileOperations for the active workspace backend.
 
-    Respects the TERMINAL_ENV setting -- if the task_id doesn't have an
-    environment yet, creates one using the configured backend (local, docker,
-    modal, etc.) rather than always defaulting to local.
-
-    Thread-safe: uses the same per-task creation locks as terminal_tool to
-    prevent duplicate sandbox creation from concurrent tool calls.
-
-    Note: subagent task_ids are collapsed to "default" via
-    ``_resolve_container_task_id`` so delegate_task children share the
-    parent's container and its cached file_ops. RL/benchmark task_ids with
-    a registered env override keep their isolation.
+    Node workspaces use native node-client file RPCs. Other environments keep
+    the existing shell-backed implementation.
     """
+    raw_task_id = task_id or "default"
+    try:
+        from agent.workspace_router import (
+            _get_workspace_workdir,
+            should_route_to_node,
+        )
+
+        remote_node_id = should_route_to_node("read_file")
+        remote_workdir = _get_workspace_workdir() if remote_node_id else None
+    except Exception:
+        remote_node_id = None
+        remote_workdir = None
+    if remote_node_id:
+        cache_key = (
+            f"{raw_task_id}:node:{remote_node_id}:{remote_workdir or ''}"
+        )
+        with _file_ops_lock:
+            cached = _file_ops_cache.get(cache_key)
+            if cached is None:
+                cached = NodeFileOperations(
+                    node_id=remote_node_id,
+                    cwd=remote_workdir or ".",
+                )
+                _file_ops_cache[cache_key] = cached
+            return cached
+
     from tools.terminal_tool import (
         _active_environments, _env_lock, _create_environment,
         _get_env_config, _last_activity, _start_cleanup_thread,
@@ -951,7 +1012,6 @@ def _get_file_ops(task_id: str = "default") -> ShellFileOperations:
     )
     import time
 
-    raw_task_id = task_id or "default"
     task_id = _resolve_container_task_id(raw_task_id)
 
     # Fast path: check cache -- but also verify the underlying environment

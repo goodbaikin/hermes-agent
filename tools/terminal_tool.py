@@ -1011,6 +1011,7 @@ def _transform_sudo_command(command: str | None) -> tuple[str | None, str | None
 
 # Environment classes now live in tools/environments/
 from tools.environments.local import LocalEnvironment as _LocalEnvironment
+from tools.environments.node import NodeEnvironment as _NodeEnvironment
 from tools.environments.singularity import SingularityEnvironment as _SingularityEnvironment
 from tools.environments.ssh import SSHEnvironment as _SSHEnvironment
 from tools.environments.docker import DockerEnvironment as _DockerEnvironment
@@ -1551,10 +1552,12 @@ def _get_modal_backend_state(modal_mode: object | None) -> Dict[str, Any]:
 
 
 def _create_environment(env_type: str, image: str, cwd: str, timeout: int,
-                        ssh_config: dict = None, container_config: dict = None,
-                        local_config: dict = None,
+                        ssh_config: Optional[dict] = None,
+                        container_config: Optional[dict] = None,
+                        local_config: Optional[dict] = None,
                         task_id: str = "default",
-                        host_cwd: str = None):
+                        host_cwd: Optional[str] = None,
+                        node_id: Optional[str] = None):
     """
     Create an execution environment for sandboxed command execution.
     
@@ -1585,6 +1588,11 @@ def _create_environment(env_type: str, image: str, cwd: str, timeout: int,
 
     if env_type == "local":
         return _LocalEnvironment(cwd=cwd, timeout=timeout)
+
+    elif env_type == "node":
+        if not node_id:
+            raise ValueError("Node environment requires node_id")
+        return _NodeEnvironment(node_id=node_id, cwd=cwd, timeout=timeout)
     
     elif env_type == "docker":
         # One-shot orphan reaper: clean up labeled containers left behind by
@@ -1599,7 +1607,7 @@ def _create_environment(env_type: str, image: str, cwd: str, timeout: int,
             cpu=cpu, memory=memory, disk=disk,
             persistent_filesystem=persistent, task_id=task_id,
             volumes=volumes,
-            host_cwd=host_cwd,
+            host_cwd=host_cwd,  # type: ignore[arg-type]  # legacy constructor annotation
             auto_mount_cwd=cc.get("docker_mount_cwd_to_workspace", False),
             forward_env=docker_forward_env,
             env=docker_env,
@@ -2240,12 +2248,39 @@ def terminal_tool(
         # Get configuration
         config = _get_env_config()
         env_type = config["env_type"]
+        remote_node_id = None
+        remote_workdir = None
+        from agent.workspace_router import (
+            _get_workspace_workdir,
+            should_route_to_node,
+        )
+
+        remote_node_id = should_route_to_node("terminal")
+        if remote_node_id:
+            env_type = "node"
+            remote_workdir = _get_workspace_workdir()
+            if background or pty:
+                unsupported = "background" if background else "PTY"
+                return json.dumps({
+                    "output": "",
+                    "exit_code": -1,
+                    "error": (
+                        f"Remote node terminal does not support agent-managed "
+                        f"{unsupported} execution. Run the command in foreground."
+                    ),
+                    "status": "error",
+                }, ensure_ascii=False)
 
         # Use task_id for environment isolation. By default all subagent
         # task_ids collapse back to "default" so the top-level agent and
         # every delegate_task child share one container; only task_ids with
         # a registered env override (RL benchmarks) get isolated sandboxes.
-        effective_task_id = _resolve_container_task_id(task_id)
+        if remote_node_id:
+            effective_task_id = (
+                f"{task_id or 'default'}:node:{remote_node_id}:{remote_workdir or ''}"
+            )
+        else:
+            effective_task_id = _resolve_container_task_id(task_id)
 
         # Check per-task overrides (set by environments like TerminalBench2Env)
         # before falling back to global env var config. ``resolve_task_overrides``
@@ -2267,7 +2302,12 @@ def terminal_tool(
         else:
             image = ""
 
-        cwd = overrides.get("cwd") or get_session_cwd(task_id) or config["cwd"]
+        cwd = (
+            remote_workdir
+            or overrides.get("cwd")
+            or get_session_cwd(task_id)
+            or config["cwd"]
+        )
         # A per-task cwd override (registered by the gateway/TUI for workspace
         # tracking, or by RL/benchmark envs) wins over config["cwd"] — but
         # config["cwd"] was already sanitized for container backends in
@@ -2406,6 +2446,7 @@ def terminal_tool(
                             local_config=local_config,
                             task_id=effective_task_id,
                             host_cwd=config.get("host_cwd"),
+                            node_id=remote_node_id,
                         )
                     except ImportError as e:
                         return json.dumps({
@@ -2438,7 +2479,7 @@ def terminal_tool(
         # never restart. This mirrors the `hermes gateway restart` guard in
         # hermes_cli/gateway.py and the cron-path guard in hermes_cli/cron.py,
         # but applies unconditionally (force=True cannot help here).
-        if os.environ.get("_HERMES_GATEWAY") == "1":
+        if env_type != "node" and os.environ.get("_HERMES_GATEWAY") == "1":
             from hermes_cli.cron import _contains_gateway_lifecycle_command
             if _contains_gateway_lifecycle_command(command):
                 return json.dumps({
@@ -2817,7 +2858,15 @@ def terminal_tool(
                         # reads, RPC reads) intentionally stay unbounded.
                         "bounded_capture": True,
                     }
-                    result = env.execute(command, **execute_kwargs)
+                    execute_command = command
+                    if remote_node_id:
+                        from agent.workspace_router import _with_remote_terminal_env_prelude
+
+                        execute_command = _with_remote_terminal_env_prelude(
+                            remote_node_id,
+                            command,
+                        )
+                    result = env.execute(execute_command, **execute_kwargs)
                 except Exception as e:
                     error_str = str(e).lower()
                     if "timeout" in error_str:

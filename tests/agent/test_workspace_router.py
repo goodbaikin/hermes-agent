@@ -172,3 +172,186 @@ def test_workspace_managers_are_isolated_by_profile_home(tmp_path):
     finally:
         WorkspaceManager._instance = previous
         WorkspaceManager._instances = previous_instances
+
+
+def test_foreground_terminal_uses_profile_node_through_normal_dispatch(tmp_path, monkeypatch):
+    from model_tools import handle_function_call
+    from tools import node_lib, terminal_tool
+
+    profiles = [
+        ("csharp-eng", "dev-win01", "C:/workspace/csharp/"),
+        ("webui-lite-eng", "lxc-207", "/opt/hermes-webui-lite/"),
+    ]
+    for name, node_id, workdir in profiles:
+        home = tmp_path / name
+        home.mkdir()
+        (home / "config.yaml").write_text(
+            "active_workspace: dev\n"
+            "workspace_mode: replace\n"
+            "workspaces:\n"
+            "  dev:\n"
+            f"    node_id: {node_id}\n"
+            f"    path_prefixes: [{workdir!r}]\n",
+            encoding="utf-8",
+        )
+
+    calls = []
+    guards = []
+    evidence_cwds = []
+    middleware_calls = []
+
+    def fake_exec(node_id, command, timeout=300, cwd=None):
+        calls.append((node_id, command, timeout, cwd))
+        return {
+            "payload": {
+                "output": f"{node_id}-ok",
+                "stderr": "",
+                "exit_code": 0,
+            }
+        }
+
+    def fake_guard(command, env_type, **_kwargs):
+        guards.append((command, env_type))
+        return {"approved": True}
+
+    def fake_evidence(**kwargs):
+        evidence_cwds.append(kwargs["cwd"])
+        return {
+            "status": "passed",
+            "kind": "test",
+            "scope": "workspace",
+            "canonical_command": kwargs["command"],
+        }
+
+    def passthrough_middleware(tool_name, args, dispatch, **_kwargs):
+        middleware_calls.append(tool_name)
+        return dispatch(args)
+
+    config = {
+        "env_type": "local",
+        "timeout": 180,
+        "cwd": "/tmp",
+        "host_cwd": None,
+        "modal_mode": "auto",
+        "docker_image": "",
+        "singularity_image": "",
+        "modal_image": "",
+        "daytona_image": "",
+    }
+    monkeypatch.setattr(node_lib, "node_exec", fake_exec)
+    monkeypatch.setattr(terminal_tool, "_get_env_config", lambda: config)
+    monkeypatch.setattr(terminal_tool, "_start_cleanup_thread", lambda: None)
+    monkeypatch.setattr(terminal_tool, "_check_all_guards", fake_guard)
+    monkeypatch.setattr(terminal_tool, "_active_environments", {})
+    monkeypatch.setattr(terminal_tool, "_last_activity", {})
+    monkeypatch.setattr(
+        workspace_router,
+        "_with_remote_terminal_env_prelude",
+        lambda _node_id, command: command,
+    )
+    monkeypatch.setattr(
+        "agent.verification_evidence.record_terminal_result",
+        fake_evidence,
+    )
+    monkeypatch.setattr(
+        "hermes_cli.middleware.run_tool_execution_middleware",
+        passthrough_middleware,
+    )
+
+    previous = WorkspaceManager._instance
+    previous_instances = WorkspaceManager._instances
+    WorkspaceManager._instance = None
+    WorkspaceManager._instances = {}
+    try:
+        results = []
+        for name, _node_id, _workdir in profiles:
+            token = set_hermes_home_override(tmp_path / name)
+            try:
+                results.append(json.loads(handle_function_call(
+                    "terminal",
+                    {"command": "run-tests", "timeout": 45},
+                    task_id=f"session-{name}",
+                    session_id=f"session-{name}",
+                )))
+            finally:
+                reset_hermes_home_override(token)
+    finally:
+        WorkspaceManager._instance = previous
+        WorkspaceManager._instances = previous_instances
+
+    assert calls == [
+        ("dev-win01", "run-tests", 45, "C:/workspace/csharp/"),
+        ("lxc-207", "run-tests", 45, "/opt/hermes-webui-lite/"),
+    ]
+    assert guards == [("run-tests", "node"), ("run-tests", "node")]
+    assert evidence_cwds == [
+        "C:/workspace/csharp/",
+        "/opt/hermes-webui-lite/",
+    ]
+    assert middleware_calls == ["terminal", "terminal"]
+    assert [result["output"] for result in results] == [
+        "dev-win01-ok",
+        "lxc-207-ok",
+    ]
+    assert all(result["verification_evidence"]["status"] == "passed" for result in results)
+
+
+def test_remote_terminal_rejects_unsupported_background_and_pty(monkeypatch):
+    from tools import terminal_tool
+
+    monkeypatch.setattr(
+        "agent.workspace_router.should_route_to_node",
+        lambda _tool_name: "dev-win01",
+    )
+    monkeypatch.setattr(
+        "agent.workspace_router._get_workspace_workdir",
+        lambda: "C:/workspace/project/",
+    )
+    monkeypatch.setattr(
+        terminal_tool,
+        "_get_env_config",
+        lambda: {"env_type": "local"},
+    )
+
+    background = json.loads(terminal_tool.terminal_tool("run", background=True))
+    pty = json.loads(terminal_tool.terminal_tool("run", pty=True))
+
+    assert background["status"] == "error"
+    assert "background" in background["error"]
+    assert pty["status"] == "error"
+    assert "PTY" in pty["error"]
+
+
+def test_common_backend_tools_bypass_legacy_workspace_router(monkeypatch):
+    import model_tools
+
+    dispatched = []
+    monkeypatch.setattr(
+        workspace_router,
+        "route_tool_call",
+        lambda *_args, **_kwargs: (_ for _ in ()).throw(
+            AssertionError("legacy workspace router was called")
+        ),
+    )
+    monkeypatch.setattr(
+        model_tools.registry,
+        "dispatch",
+        lambda name, args, **_kwargs: dispatched.append((name, args)) or "{}",
+    )
+
+    calls = {
+        "terminal": {"command": "run"},
+        "read_file": {"path": "a.txt"},
+        "write_file": {"path": "a.txt", "content": "x"},
+        "patch": {
+            "mode": "replace",
+            "path": "a.txt",
+            "old_string": "x",
+            "new_string": "y",
+        },
+        "search_files": {"pattern": "x"},
+    }
+    for name, args in calls.items():
+        assert model_tools.handle_function_call(name, args, task_id="session") == "{}"
+
+    assert [name for name, _args in dispatched] == list(calls)
