@@ -798,6 +798,7 @@ class HindsightMemoryProvider(MemoryProvider):
         self._bank_mission = ""
         self._bank_retain_mission: str | None = None
         self._bank_id_template = ""
+        self._bank_profile_configured = False
 
     @property
     def name(self) -> str:
@@ -1431,6 +1432,23 @@ class HindsightMemoryProvider(MemoryProvider):
             self._client = client
             return self._run_sync(operation(client))
 
+    def _run_retain_operation(self, operation):
+        """Apply configured bank missions before the first retain."""
+        if not (self._bank_mission or self._bank_retain_mission):
+            return self._run_hindsight_operation(operation)
+
+        async def _configure_and_retain(client):
+            if not self._bank_profile_configured:
+                await client.acreate_bank(
+                    bank_id=self._bank_id,
+                    mission=self._bank_mission or None,
+                    retain_mission=self._bank_retain_mission,
+                )
+                self._bank_profile_configured = True
+            return await operation(client)
+
+        return self._run_hindsight_operation(_configure_and_retain)
+
     def _probe_url(self) -> str:
         """Return the URL to probe /version on.
 
@@ -1567,6 +1585,7 @@ class HindsightMemoryProvider(MemoryProvider):
         # Bank options
         self._bank_mission = self._config.get("bank_mission", "")
         self._bank_retain_mission = self._config.get("bank_retain_mission") or None
+        self._bank_profile_configured = False
 
         # Tags
         self._retain_tags = _normalize_retain_tags(
@@ -1950,7 +1969,7 @@ class HindsightMemoryProvider(MemoryProvider):
                 item["update_mode"] = update_mode
             logger.debug("Hindsight retain: bank=%s, doc=%s, mode=%s, async=%s, content_len=%d, num_turns=%d",
                          bank_id, document_id, update_mode, retain_async_flag, len(content), num_turns)
-            resp = self._run_hindsight_operation(
+            resp = self._run_retain_operation(
                 lambda client: client.aretain_batch(
                     bank_id=bank_id,
                     items=[item],
@@ -1995,7 +2014,7 @@ class HindsightMemoryProvider(MemoryProvider):
                 item.pop("retain_async", None)
                 logger.debug("Tool hindsight_retain: bank=%s, content_len=%d, context=%s",
                              self._bank_id, len(content), context)
-                self._run_hindsight_operation(
+                self._run_retain_operation(
                     lambda client: client.aretain_batch(bank_id=self._bank_id, items=[item])
                 )
                 logger.debug("Tool hindsight_retain: success")
@@ -2136,7 +2155,7 @@ class HindsightMemoryProvider(MemoryProvider):
                         "Hindsight flush-on-switch: bank=%s, doc=%s, mode=%s, num_turns=%d",
                         self._bank_id, old_document_id, old_update_mode, len(old_turns),
                     )
-                    self._run_hindsight_operation(
+                    self._run_retain_operation(
                         lambda client: client.aretain_batch(
                             bank_id=self._bank_id,
                             items=[item],

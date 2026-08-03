@@ -87,6 +87,7 @@ def _make_mock_client():
     client.areflect = AsyncMock(
         return_value=SimpleNamespace(text="Synthesized answer")
     )
+    client.acreate_bank = AsyncMock()
     client.aretain_batch = AsyncMock()
     client.aclose = AsyncMock()
     return client
@@ -440,6 +441,25 @@ class TestToolHandlers:
         assert "bank_id" not in item
         assert "retain_async" not in item
 
+    def test_retain_applies_bank_missions_once_before_storing(self, provider_with_config):
+        p = provider_with_config(
+            bank_mission="Test bank",
+            bank_retain_mission="Extract durable facts only",
+        )
+        events = []
+        p._client.acreate_bank.side_effect = lambda **kwargs: events.append("configure")
+        p._client.aretain_batch.side_effect = lambda **kwargs: events.append("retain")
+
+        p.handle_tool_call("hindsight_retain", {"content": "first fact"})
+        p.handle_tool_call("hindsight_retain", {"content": "second fact"})
+
+        assert events == ["configure", "retain", "retain"]
+        p._client.acreate_bank.assert_awaited_once_with(
+            bank_id="test-bank",
+            mission="Test bank",
+            retain_mission="Extract durable facts only",
+        )
+
 
     def test_recall_success(self, provider):
         result = json.loads(provider.handle_tool_call(
@@ -712,6 +732,19 @@ class TestPrefetchServerRetainVisibility:
 
 
 class TestSyncTurn:
+    def test_sync_turn_applies_bank_retain_mission(self, provider_with_config):
+        p = provider_with_config(bank_retain_mission="Extract durable facts only")
+
+        p.sync_turn("hello", "hi there")
+        p._retain_queue.join()
+
+        p._client.acreate_bank.assert_awaited_once_with(
+            bank_id="test-bank",
+            mission=None,
+            retain_mission="Extract durable facts only",
+        )
+        p._client.aretain_batch.assert_awaited_once()
+
     def test_sync_turn_retains_metadata_rich_turn(self, provider_with_config):
         p = provider_with_config(
             retain_tags=["conv", "session1"],
