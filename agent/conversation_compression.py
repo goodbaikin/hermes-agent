@@ -2240,6 +2240,16 @@ def compress_context(
             if _codex_fence_entered:
                 commit_fence.finish_commit()
 
+    compressor_type = type(agent.context_compressor)
+    use_codex_backend_compaction = bool(
+        getattr(agent, "api_mode", None) == "codex_responses"
+        and compressor_type.__module__ == "agent.context_compressor"
+        and compressor_type.__name__ == "ContextCompressor"
+        and bool(getattr(agent, "_codex_reasoning_replay_enabled", True))
+        and callable(getattr(agent, "_is_codex_backend", None))
+        and agent._is_codex_backend()
+    )
+
     # Every automatic entrypoint must honor compressor-owned cooldown and
     # breaker state. Gateway hygiene constructs a fresh AIAgent, so the
     # persisted fallback streak is loaded by bind_session_state() before this.
@@ -2263,7 +2273,10 @@ def compress_context(
     # The check itself sets ``agent._compression_warning`` so the
     # status-callback replay machinery still emits the warning to the user
     # the first time it would matter.
-    if not getattr(agent, "_compression_feasibility_checked", False):
+    if (
+        not use_codex_backend_compaction
+        and not getattr(agent, "_compression_feasibility_checked", False)
+    ):
         # Mark as checked only after the probe completes. If the check
         # raises (e.g. a fatal aux-context ValueError that aborts the
         # session), leaving the flag unset is harmless; a non-fatal
@@ -2840,7 +2853,67 @@ def compress_context(
                 with aux_progress_hook(_progress_hook), aux_interrupt_protection(
                     cancel_event=_hard_cancel_event
                 ):
-                    compressed = compress_fn(messages, **compress_kwargs)
+                    if use_codex_backend_compaction:
+                        try:
+                            from agent.codex_runtime import run_codex_backend_compaction
+
+                            compaction_item = run_codex_backend_compaction(
+                                agent,
+                                messages,
+                                getattr(agent, "_cached_system_prompt", None)
+                                or system_message
+                                or "",
+                            )
+                            retained = []
+                            remaining_tokens = 64_000
+                            for message in reversed(messages):
+                                if (
+                                    not isinstance(message, dict)
+                                    or message.get("role")
+                                    not in {"user", "developer", "system"}
+                                ):
+                                    continue
+                                message_tokens = estimate_request_tokens_rough(
+                                    [message]
+                                )
+                                if retained and message_tokens > remaining_tokens:
+                                    continue
+                                retained.append(copy.deepcopy(message))
+                                remaining_tokens = max(
+                                    0, remaining_tokens - message_tokens
+                                )
+                            retained.reverse()
+                            retained.append(
+                                {
+                                    "role": "assistant",
+                                    "content": "",
+                                    "codex_reasoning_items": [compaction_item],
+                                }
+                            )
+                            compressed = retained
+                            compressor = agent.context_compressor
+                            compressor.compression_count += 1
+                            compressor._last_compress_aborted = False
+                            compressor._last_summary_error = None
+                            compressor._last_summary_fallback_used = False
+                            compressor._last_feasibility_skip = False
+                            compressor._last_compression_made_progress = True
+                        except InterruptedError:
+                            raise
+                        except Exception as exc:
+                            logger.warning(
+                                "Codex backend native compaction failed; "
+                                "falling back to Hermes compression: %s",
+                                exc,
+                            )
+                            if not getattr(
+                                agent, "_compression_feasibility_checked", False
+                            ):
+                                check_compression_model_feasibility(agent)
+                                agent._compression_feasibility_checked = True
+                            compressed = compress_fn(messages, **compress_kwargs)
+                    else:
+                        compressed = compress_fn(messages, **compress_kwargs)
                     # Freeze a hard stop that arrived after the final provider
                     # attempt unwound but before this transaction can rotate
                     # session state.
