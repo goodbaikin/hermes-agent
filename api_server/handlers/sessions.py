@@ -521,6 +521,33 @@ async def handle_fork_session(request: web.Request, *, check_auth, ensure_sessio
     if original is None:
         return web.json_response({"error": "Session not found"}, status=404)
 
+    try:
+        body = await request.json() if request.can_read_body else {}
+    except (json.JSONDecodeError, ValueError):
+        return web.json_response({"error": "Invalid JSON body"}, status=400)
+    if not isinstance(body, dict):
+        return web.json_response({"error": "JSON body must be an object"}, status=400)
+
+    messages = db.get_messages(session_id)
+    message_id = str(body.get("message_id") or "").strip()
+    if message_id:
+        target_index = next(
+            (i for i, message in enumerate(messages) if str(message.get("id")) == message_id),
+            None,
+        )
+        if target_index is None:
+            messages, _ = _messages_for_lineage(db, session_id)
+            target_index = next(
+                (i for i, message in enumerate(messages) if str(message.get("id")) == message_id),
+                None,
+            )
+        if target_index is None:
+            return web.json_response({"error": "Message not found"}, status=404)
+        target = messages[target_index]
+        if target.get("role") != "assistant" or target.get("tool_calls"):
+            return web.json_response({"error": "Message is not a completed assistant response"}, status=400)
+        messages = messages[:target_index + 1]
+
     forked_id = f"sess_{uuid.uuid4().hex}"
     try:
         db.create_session(
@@ -529,10 +556,9 @@ async def handle_fork_session(request: web.Request, *, check_auth, ensure_sessio
             model=original.get("model"),
             system_prompt=original.get("system_prompt"),
             user_id=original.get("user_id"),
-            parent_session_id=session_id,
+            parent_session_id=None if message_id else session_id,
             profile=original.get("profile"),
         )
-        messages = db.get_messages(session_id)
         for message in messages:
             db.append_message(
                 session_id=forked_id,
