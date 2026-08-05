@@ -536,7 +536,8 @@ def _chat_messages_to_responses_input(
                             items.append(replay_item)
                             if item_id:
                                 seen_item_ids.add(item_id)
-                            has_codex_reasoning = True
+                            if replay_item.get("type") != "compaction":
+                                has_codex_reasoning = True
 
                 # Replay exact assistant message items (with id/phase) from
                 # previous turns so the API can maintain prefix-cache hits.
@@ -820,6 +821,18 @@ def _preflight_codex_input_items(
                 else:
                     reasoning_item["summary"] = []
                 normalized.append(reasoning_item)
+            continue
+
+        if item_type == "compaction":
+            encrypted = item.get("encrypted_content")
+            if isinstance(encrypted, str) and encrypted:
+                normalized.append(
+                    {"type": "compaction", "encrypted_content": encrypted}
+                )
+            continue
+
+        if item_type == "compaction_trigger":
+            normalized.append({"type": "compaction_trigger"})
             continue
 
         if item_type == "message":

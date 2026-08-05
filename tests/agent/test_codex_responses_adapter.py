@@ -487,3 +487,36 @@ def _xai_reasoning_only_response(reasoning_text):
             )
         ],
     )
+
+
+def test_codex_compaction_item_replays_without_empty_assistant_message():
+    item = {"type": "compaction", "encrypted_content": "sealed"}
+
+    converted = _chat_messages_to_responses_input(
+        [
+            {"role": "user", "content": "latest request"},
+            {
+                "role": "assistant",
+                "content": "",
+                "codex_reasoning_items": [item],
+            },
+        ],
+        current_issuer_kind="openai_codex",
+    )
+
+    assert converted == [
+        {"role": "user", "content": "latest request"},
+        item,
+    ]
+
+
+def test_codex_preflight_accepts_compaction_protocol_items():
+    assert _preflight_codex_input_items(
+        [
+            {"type": "compaction", "encrypted_content": "sealed", "id": "cmp_1"},
+            {"type": "compaction_trigger"},
+        ]
+    ) == [
+        {"type": "compaction", "encrypted_content": "sealed"},
+        {"type": "compaction_trigger"},
+    ]

@@ -936,6 +936,64 @@ def _item_field(item: Any, name: str, default: Any = None) -> Any:
     return value if value is not None else default
 
 
+def run_codex_backend_compaction(
+    agent,
+    messages: List[Dict[str, Any]],
+    system_prompt: str,
+) -> Dict[str, Any]:
+    """Request one native compaction item from the ChatGPT Codex backend."""
+    api_messages = list(messages)
+    if system_prompt:
+        api_messages = [
+            {"role": "system", "content": system_prompt},
+            *api_messages,
+        ]
+
+    transport = agent._get_transport()
+    api_kwargs = agent._build_api_kwargs(api_messages)
+    api_kwargs["input"].append({"type": "compaction_trigger"})
+    api_kwargs = transport.preflight_kwargs(
+        api_kwargs,
+        allow_stream=False,
+        sanitize_harmony_tokens=True,
+    )
+
+    hard_cancel = getattr(agent, "_hard_interrupt_requested", None)
+    response = agent._run_codex_stream(
+        api_kwargs,
+        interrupt_check=(
+            hard_cancel.is_set if hard_cancel is not None else lambda: False
+        ),
+    )
+    if getattr(response, "status", None) != "completed":
+        raise RuntimeError(
+            "Codex backend compaction ended with status "
+            f"{getattr(response, 'status', None)!r}"
+        )
+
+    compaction_items = [
+        item
+        for item in (getattr(response, "output", None) or [])
+        if _item_field(item, "type", "") == "compaction"
+        and _item_field(item, "encrypted_content", "")
+    ]
+    if len(compaction_items) != 1:
+        raise RuntimeError(
+            "Codex backend compaction expected exactly one compaction item, "
+            f"got {len(compaction_items)}"
+        )
+
+    raw_item = compaction_items[0]
+    item = {
+        "type": "compaction",
+        "encrypted_content": _item_field(raw_item, "encrypted_content"),
+    }
+    issuer_kind = getattr(transport, "_last_issuer_kind", None)
+    if issuer_kind:
+        item["_issuer_kind"] = issuer_kind
+    return item
+
+
 def _raise_stream_error(event: Any) -> None:
     """Raise a ``_StreamErrorEvent`` from a ``type=error`` SSE frame.
 
@@ -1228,7 +1286,13 @@ def _consume_codex_event_stream(
     return final
 
 
-def run_codex_stream(agent, api_kwargs: dict, client: Any = None, on_first_delta=None):
+def run_codex_stream(
+    agent,
+    api_kwargs: dict,
+    client: Any = None,
+    on_first_delta=None,
+    interrupt_check=None,
+):
     """Execute one streaming Responses API request and return the final response.
 
     Uses ``responses.create(stream=True)`` (low-level raw event iteration)
@@ -1261,8 +1325,13 @@ def run_codex_stream(agent, api_kwargs: dict, client: Any = None, on_first_delta
         agent._codex_stream_last_event_ts = time.time()
         agent._touch_activity("receiving stream response")
 
+    def _interrupted() -> bool:
+        if interrupt_check is not None:
+            return bool(interrupt_check())
+        return bool(agent._interrupt_requested)
+
     for attempt in range(max_stream_retries + 1):
-        if agent._interrupt_requested:
+        if _interrupted():
             raise InterruptedError("Agent interrupted before Codex stream retry")
 
         intercepted_events = []
@@ -1344,7 +1413,7 @@ def run_codex_stream(agent, api_kwargs: dict, client: Any = None, on_first_delta
             raise
 
         def _interrupt_or_superseded() -> bool:
-            return bool(agent._interrupt_requested)
+            return _interrupted()
 
         try:
             try:
