@@ -2601,7 +2601,7 @@ def terminal_tool(
             if contains_gateway_lifecycle_command_or_referenced_script(
                 command,
                 cwd=guard_cwd,
-                read_remote_script=_read_script_in_env,
+                read_remote_script=_read_script_in_env if env_type != "local" else None,
             ):
                 return json.dumps({
                     "output": "",
