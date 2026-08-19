@@ -547,6 +547,11 @@ class StandaloneAPIServer:
         return (
             model or "",
             runtime_kwargs.get("provider") or "",
+            hmac.digest(
+                b"agent-cache-signature",
+                str(runtime_kwargs.get("api_key") or "").encode(),
+                "sha256",
+            ),
             runtime_kwargs.get("base_url") or "",
             runtime_kwargs.get("api_mode") or "",
             runtime_kwargs.get("command") or "",
