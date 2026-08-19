@@ -2,6 +2,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from api_server.handlers.sessions import _resolve_session_model_config
+from api_server.server import StandaloneAPIServer
 
 
 def _current_session():
@@ -83,3 +84,20 @@ def test_model_change_keeps_reasoning_and_lifecycle_metadata():
     assert config["service_tier"] == "priority"
     assert config["_branched_from"] == "parent-session"
     assert "api_key" not in config
+
+
+def test_agent_cache_signature_changes_when_runtime_credential_changes():
+    server = object.__new__(StandaloneAPIServer)
+    first = server._agent_cache_signature(
+        "gpt-5.6-sol",
+        {"provider": "openai-codex", "api_key": "old-token"},
+        None,
+    )
+    refreshed = server._agent_cache_signature(
+        "gpt-5.6-sol",
+        {"provider": "openai-codex", "api_key": "new-token"},
+        None,
+    )
+
+    assert first != refreshed
+    assert "old-token" not in repr(first)
