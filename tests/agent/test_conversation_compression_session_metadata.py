@@ -37,6 +37,13 @@ class _FakeSessionDB:
     def get_compression_lock_holder(self, session_id):
         return None
 
+    def get_active_message_watermark(self, session_id):
+        return None
+
+    def publish_compression_child(self, **kwargs):
+        self.created = kwargs
+        self.ended = (kwargs["parent_session_id"], "compression")
+
 
 class _FakeCompressor:
     compression_count = 1
@@ -70,6 +77,7 @@ def test_compression_child_session_preserves_profile(tmp_path):
         _todo_store=_FakeTodoStore(),
         context_compressor=_FakeCompressor(),
         _compression_feasibility_checked=True,
+        compression_in_place=False,
         tools=[],
         logs_dir=Path(tmp_path),
         _cached_system_prompt=None,
@@ -81,6 +89,7 @@ def test_compression_child_session_preserves_profile(tmp_path):
         _invalidate_system_prompt=lambda: None,
         _build_system_prompt=lambda system_message=None: "new system prompt",
         commit_memory_session=lambda messages: None,
+        _flush_messages_to_session_db=lambda *args, **kwargs: None,
         log_prefix="",
     )
 
@@ -99,7 +108,7 @@ def test_compression_child_session_preserves_profile(tmp_path):
     assert db.created["profile"] == "csharp-eng"
     assert "workspace" not in db.created
     assert agent._last_flushed_db_idx == len(compressed)
-    assert db.replaced == (agent.session_id, compressed)
+    assert db.created["messages"] == compressed
 
 
 def test_initial_db_session_preserves_profile():
