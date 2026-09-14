@@ -6,11 +6,9 @@ from types import SimpleNamespace
 from unittest.mock import patch
 from zoneinfo import ZoneInfo
 
-from agent.system_prompt import (
-    _configured_compact_skill_categories,
-    build_system_prompt,
-    build_system_prompt_parts,
-)
+import pytest
+
+from agent.system_prompt import build_system_prompt, build_system_prompt_parts
 
 
 def _make_agent(**overrides):
@@ -59,30 +57,26 @@ def _captured_context_cwd(agent):
     return captured["cwd"]
 
 
-class TestConfiguredCompactSkillCategories:
-    def test_reads_and_normalizes_explicit_categories(self):
-        config = {
-            "skills": {
-                "compact_categories": ["mlops", " creative-archive ", "", 3]
-            }
-        }
-        with patch("hermes_cli.config.load_config", return_value=config):
-            assert _configured_compact_skill_categories() == frozenset(
-                {"mlops", "creative-archive"}
-            )
-
-    def test_accepts_comma_separated_cli_value(self):
-        config = {
-            "skills": {"compact_categories": "mlops, creative-archive, research"}
-        }
-        with patch("hermes_cli.config.load_config", return_value=config):
-            assert _configured_compact_skill_categories() == frozenset(
-                {"mlops", "creative-archive", "research"}
-            )
-
-    def test_missing_or_invalid_config_is_empty(self):
-        with patch("hermes_cli.config.load_config", return_value={"skills": {}}):
-            assert _configured_compact_skill_categories() == frozenset()
+@pytest.mark.parametrize("stores", [(True, True), (False, True), (True, False), (False, False)])
+@pytest.mark.parametrize("names", [
+    set(), {"memory"}, {"memory", "skill_view", "skills_list"},
+    {"memory", "skill_view", "skills_list", "skill_manage"},
+])
+def test_memory_guidance_respects_available_writes(stores, names, monkeypatch, tmp_path):
+    monkeypatch.chdir(tmp_path)
+    agent = _make_agent(valid_tool_names=names, skip_context_files=True,
+                        _memory_enabled=stores[0], _user_profile_enabled=stores[1])
+    prompt = build_system_prompt(agent)
+    enabled = "memory" in names and any(stores)
+    assert ("Memory is the narrow exception" in prompt) == enabled
+    assert ("(skill_manage)" in prompt) == (enabled and "skill_manage" in names)
+    if enabled:
+        assert "EVERY session regardless of task" in prompt
+        assert "procedures and workflows belong in skills" in prompt
+        if "skill_manage" not in names:
+            assert "not in memory" in prompt
+    if enabled and not stores[0]:
+        assert "never target='memory'" in prompt
 
 
 class TestContextFileCwd:
