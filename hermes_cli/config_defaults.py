@@ -181,6 +181,9 @@ DEFAULT_CONFIG = {
         # force on everywhere; "auto" = on for interactive coding surfaces and programmatic callers,
         # off for messaging surfaces. Doc/markdown/skill-only edits never fire.
         "verify_on_stop": False,
+        # Passive machine-readable turn receipt. Reuses the verification ledger but never runs
+        # checks, injects a prompt, adds a model call, or blocks completion.
+        "work_receipts": False,
         # Inactivity warning (seconds), once per run before gateway_timeout; no interrupt. 0 = off.
         "gateway_timeout_warning": 900,
         # Max seconds the gateway blocks an agent awaiting a clarify-tool reply; then it unblocks

@@ -111,6 +111,22 @@ def _verification_snapshot(
     return first_snapshot
 
 
+def verification_status_for_paths(
+    *, session_id: str | None, changed_paths: Iterable[str]
+) -> dict[str, Any]:
+    """Return bounded verification state for a passive work receipt."""
+    paths = sorted({str(path) for path in changed_paths if path and not _is_non_code_path(str(path))})
+    if not paths:
+        return {"status": "not_applicable", "evidence": None}
+    snapshot = _verification_snapshot(session_id=session_id, changed_paths=paths)
+    if snapshot is None:
+        return {"status": "unverified", "evidence": None, "changed_paths": paths}
+    status, facts = snapshot
+    result = dict(status)
+    result.setdefault("root", str(facts.get("root") or ""))
+    return result
+
+
 def _format_changed_paths(paths: list[str]) -> str:
     lines = [f"- `{path}`" for path in paths[:_MAX_CHANGED_PATHS_IN_NUDGE]]
     if len(paths) > _MAX_CHANGED_PATHS_IN_NUDGE:
@@ -225,4 +241,8 @@ def build_verify_on_stop_nudge(
     )
 
 
-__all__ = ["build_verify_on_stop_nudge", "verify_on_stop_enabled"]
+__all__ = [
+    "build_verify_on_stop_nudge",
+    "verification_status_for_paths",
+    "verify_on_stop_enabled",
+]

@@ -348,7 +348,45 @@ class SessionConnection:
                 "interrupted": interrupted,
                 "failed": failed,
                 "error": error_message if failed else None,
+                "work_receipt": result.get("work_receipt"),
             })
+            goal_control = None
+            if completed and not (partial or interrupted or failed):
+                try:
+                    import contextvars
+                    from api_server.handlers.session_control import (
+                        evaluate_session_goal_after_turn,
+                        session_goal_is_active,
+                    )
+
+                    active_context = contextvars.copy_context()
+                    goal_active = await loop.run_in_executor(
+                        None,
+                        active_context.run,
+                        lambda: session_goal_is_active(db, session_id),
+                    )
+                    if goal_active:
+                        await self.broadcast_event("goal.evaluating", {
+                            "session_id": session_id,
+                            "run_id": run_id,
+                        })
+                        evaluation_context = contextvars.copy_context()
+                        goal_control = await loop.run_in_executor(
+                            None,
+                            evaluation_context.run,
+                            lambda: evaluate_session_goal_after_turn(db, session_id, result),
+                        )
+                        await self.broadcast_event("session.control.updated", {
+                            "session_id": session_id,
+                            "run_id": run_id,
+                            "control": goal_control,
+                        })
+                except Exception:
+                    logger.warning(
+                        "[SessionConnection:%s] Goal evaluation failed",
+                        session_id,
+                        exc_info=True,
+                    )
             if failed and not interrupted:
                 await self.broadcast_event("run.failed", {
                     "session_id": session_id, "run_id": run_id,
@@ -359,6 +397,7 @@ class SessionConnection:
                     "failed": True,
                     "error": error_message,
                     "api_calls": result.get("api_calls"),
+                    "work_receipt": result.get("work_receipt"),
                 })
             else:
                 await self.broadcast_event("run.completed", {
@@ -368,6 +407,8 @@ class SessionConnection:
                     "partial": partial,
                     "interrupted": interrupted,
                     "api_calls": result.get("api_calls"),
+                    "work_receipt": result.get("work_receipt"),
+                    "control": goal_control,
                 })
 
         except Exception as exc:

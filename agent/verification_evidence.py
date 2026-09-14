@@ -112,11 +112,11 @@ def _db_path() -> Path:
 
 
 def _ledger_enabled() -> bool:
-    """The ledger exists only to feed verify-on-stop; when that guard is off nothing may
-    record, read, or even create the database (an unconsumed ledger is pure disk churn)."""
+    """Enable the ledger for either stop gating or passive work receipts."""
     from agent.verification_stop import verify_on_stop_enabled
+    from agent.work_receipt import work_receipts_enabled
 
-    return verify_on_stop_enabled()
+    return verify_on_stop_enabled() or work_receipts_enabled()
 
 
 def _connect() -> sqlite3.Connection:
