@@ -1032,6 +1032,30 @@ class ProcessRegistry(ProcessCheckpointMixin):
                 session, self._env_poller_loop, f"proc-poller-{session.id}", (env, log_path, pid_path, exit_path))
         return session
 
+    def spawn_via_node(
+        self, env: Any, command: str, cwd: str = None, task_id: str = "",
+        session_key: str = "", owner_task_id: str = "",
+    ) -> ProcessSession:
+        """Spawn a tracked background process through a Hermes node."""
+        session = self._new_session(
+            command, task_id, owner_task_id, session_key, cwd,
+            env_ref=env, pid_scope="sandbox",
+        )
+        try:
+            result = env.start_background(session.id, command, cwd=cwd or "")
+            session.pid = result.get("pid")
+        except Exception as exc:
+            session.mark_exited(-1, "failed_start", "failed_start")
+            session.output_buffer = f"Failed to start: {exc}"
+        if session.exited:
+            with self._lock:
+                self._prune_if_needed()
+        else:
+            self._track_started(
+                session, self._node_poller_loop, f"proc-poller-{session.id}", (env,)
+            )
+        return session
+
     # ----- Reader / Poller Threads -----
 
     def _reader_loop(self, session: ProcessSession):
@@ -1213,6 +1237,32 @@ class ProcessRegistry(ProcessCheckpointMixin):
                     return
             except Exception:
                 # Environment might be gone (sandbox reaped, etc.)
+                session.exited, session.exit_code = True, -1
+                session.completion_reason, session.termination_source = "lost", "backend_lost"
+                self._move_to_finished(session)
+                return
+
+    def _node_poller_loop(self, session: ProcessSession, env: Any):
+        """Background thread: poll a node-managed process."""
+        while not session.exited:
+            time.sleep(2)
+            try:
+                result = env.poll_background(session.id)
+                output = result.get("stdout", "") or ""
+                stderr = result.get("stderr", "") or ""
+                if stderr:
+                    output += ("" if not output or output.endswith("\n") else "\n") + stderr
+                if output:
+                    with session._lock:
+                        session.output_buffer += output
+                        session.output_buffer = session.output_buffer[-session.max_output_chars:]
+                    self._check_watch_patterns(session, output)
+                    self._emit_output(session, output)
+                if not result.get("running", False) and not result.get("outputPending", False):
+                    exit_code = result.get("exitCode", -1)
+                    self._finish_exited(session, exit_code if exit_code is not None else -1)
+                    return
+            except Exception:
                 session.exited, session.exit_code = True, -1
                 session.completion_reason, session.termination_source = "lost", "backend_lost"
                 self._move_to_finished(session)
@@ -1762,7 +1812,10 @@ class ProcessRegistry(ProcessCheckpointMixin):
             # leaves Git Bash descendants behind.
             self._terminate_host_pid(session.process.pid, session.host_start_time)
         elif session.env_ref and session.pid:
-            session.env_ref.execute(f"kill {session.pid} 2>/dev/null", timeout=5)
+            if hasattr(session.env_ref, "kill_background"):
+                session.env_ref.kill_background(session.id)
+            else:
+                session.env_ref.execute(f"kill {session.pid} 2>/dev/null", timeout=5)
         elif session.detached and session.pid_scope == "host" and session.pid:
             # Identity check, not bare liveness: a gone/recycled PID means our
             # process exited — never tree-kill the stranger. Still stop an owned

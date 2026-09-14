@@ -296,8 +296,24 @@ def test_foreground_terminal_uses_profile_node_through_normal_dispatch(tmp_path,
     assert all(result["verification_evidence"]["status"] == "passed" for result in results)
 
 
-def test_remote_terminal_rejects_unsupported_background_and_pty(monkeypatch):
+def test_remote_terminal_supports_background_but_rejects_pty(monkeypatch):
     from tools import terminal_tool
+    from tools.process_registry import process_registry
+
+    spawned = []
+
+    class FakeEnvironment:
+        cwd = "C:/workspace/project/"
+        env = {}
+
+    class FakeSession:
+        id = "proc_remote"
+        pid = 4321
+        watcher_platform = ""
+
+    def fake_spawn(**kwargs):
+        spawned.append(kwargs)
+        return FakeSession()
 
     monkeypatch.setattr(
         "agent.workspace_router.should_route_to_node",
@@ -310,16 +326,71 @@ def test_remote_terminal_rejects_unsupported_background_and_pty(monkeypatch):
     monkeypatch.setattr(
         terminal_tool,
         "_get_env_config",
-        lambda: {"env_type": "local"},
+        lambda: {
+            "env_type": "local",
+            "timeout": 180,
+            "cwd": "/tmp",
+            "host_cwd": None,
+            "modal_mode": "auto",
+            "docker_image": "",
+            "singularity_image": "",
+            "modal_image": "",
+            "daytona_image": "",
+        },
     )
+    monkeypatch.setattr(terminal_tool, "_start_cleanup_thread", lambda: None)
+    monkeypatch.setattr(terminal_tool, "_check_all_guards", lambda *_args, **_kwargs: {"approved": True})
+    monkeypatch.setattr(terminal_tool, "_active_environments", {})
+    monkeypatch.setattr(terminal_tool, "_last_activity", {})
+    monkeypatch.setattr(
+        "tools.environments.node.NodeEnvironment",
+        lambda **_kwargs: FakeEnvironment(),
+    )
+    monkeypatch.setattr(process_registry, "spawn_via_node", fake_spawn)
 
     background = json.loads(terminal_tool.terminal_tool("run", background=True))
     pty = json.loads(terminal_tool.terminal_tool("run", pty=True))
 
-    assert background["status"] == "error"
-    assert "background" in background["error"]
+    assert background["session_id"] == "proc_remote"
+    assert background["pid"] == 4321
+    assert spawned[0]["command"] == "run"
+    assert spawned[0]["cwd"] == "C:/workspace/project/"
     assert pty["status"] == "error"
     assert "PTY" in pty["error"]
+
+
+def test_node_environment_advances_background_output_offsets(monkeypatch):
+    from tools import node_lib
+    from tools.environments.node import NodeEnvironment
+
+    calls = []
+    replies = iter([
+        {"processId": "remote-1", "pid": 4321, "running": True},
+        {
+            "processId": "remote-1", "running": True, "stdout": "one",
+            "stdoutOffset": 3, "stderrOffset": 0, "outputPending": False,
+        },
+        {
+            "processId": "remote-1", "running": False, "exitCode": 0,
+            "stdout": "two", "stdoutOffset": 6, "stderrOffset": 0,
+            "outputPending": False,
+        },
+    ])
+
+    def fake_background(node_id, action, **kwargs):
+        calls.append((node_id, action, kwargs))
+        return next(replies)
+
+    monkeypatch.setattr(node_lib, "node_background", fake_background)
+    env = NodeEnvironment(node_id="dev-win01", cwd="C:/workspace", timeout=30)
+
+    env.start_background("proc-1", "build")
+    assert env.poll_background("proc-1")["stdout"] == "one"
+    assert env.poll_background("proc-1")["stdout"] == "two"
+
+    assert calls[1][2]["stdout_offset"] == 0
+    assert calls[2][2]["stdout_offset"] == 3
+    assert "proc-1" not in env._background_ids
 
 
 def test_common_backend_tools_bypass_legacy_workspace_router(monkeypatch):
