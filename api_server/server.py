@@ -287,6 +287,10 @@ class StandaloneAPIServer:
             self._active_session_tasks.pop(session_id, None)
             self._active_session_agents.pop(session_id, None)
 
+    def _is_session_running(self, session_id: str) -> bool:
+        task = self._active_session_tasks.get(session_id)
+        return task is not None and not task.done()
+
 
     async def _stop_active_session(
         self,
@@ -848,16 +852,44 @@ class StandaloneAPIServer:
                 or self._session_agent_cache.get(session_id)
             )
 
-        def _is_running(session_id: str) -> bool:
-            task = self._active_session_tasks.get(session_id)
-            return task is not None and not task.done()
-
         return await handle_get_session_inspector(
             request,
             check_auth=self._check_auth,
             ensure_session_db=self._ensure_session_db,
             get_agent=_get_agent,
-            is_session_running=_is_running,
+            is_session_running=self._is_session_running,
+        )
+
+    async def _handle_get_session_control(self, request: "web.Request") -> "web.Response":
+        """GET /api/sessions/{session_id}/control -- read goal and receipt state."""
+        from api_server.handlers.session_control import handle_get_session_control
+
+        return await handle_get_session_control(
+            request,
+            check_auth=self._check_auth,
+            ensure_session_db=self._ensure_session_db,
+        )
+
+    async def _handle_put_session_goal(self, request: "web.Request") -> "web.Response":
+        """PUT /api/sessions/{session_id}/goal -- replace the persisted goal."""
+        from api_server.handlers.session_control import handle_put_session_goal
+
+        return await handle_put_session_goal(
+            request,
+            check_auth=self._check_auth,
+            ensure_session_db=self._ensure_session_db,
+            is_session_running=self._is_session_running,
+        )
+
+    async def _handle_session_goal_action(self, request: "web.Request") -> "web.Response":
+        """POST /api/sessions/{session_id}/goal/action -- pause, resume, or clear a goal."""
+        from api_server.handlers.session_control import handle_session_goal_action
+
+        return await handle_session_goal_action(
+            request,
+            check_auth=self._check_auth,
+            ensure_session_db=self._ensure_session_db,
+            is_session_running=self._is_session_running,
         )
 
     async def _handle_session_status(self, request: "web.Request") -> "web.Response":
@@ -1620,6 +1652,9 @@ class StandaloneAPIServer:
                 "/api/sessions/{session_id}/inspector",
                 self._handle_get_session_inspector,
             )
+            self._app.router.add_get("/api/sessions/{session_id}/control", self._handle_get_session_control)
+            self._app.router.add_put("/api/sessions/{session_id}/goal", self._handle_put_session_goal)
+            self._app.router.add_post("/api/sessions/{session_id}/goal/action", self._handle_session_goal_action)
             self._app.router.add_get("/api/sessions/{session_id}/status", self._handle_session_status)
             self._app.router.add_get("/api/sessions/{session_id}/messages/diff", self._handle_session_messages_diff)
             self._app.router.add_patch("/api/sessions/{session_id}", self._handle_update_session)

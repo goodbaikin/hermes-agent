@@ -565,6 +565,20 @@ def finalize_turn(
         ).get("service_tier"),
         "session_id": agent.session_id,
     }
+    try:
+        from agent.work_receipt import build_work_receipt, persist_work_receipt
+
+        _work_receipt = build_work_receipt(
+            agent,
+            turn_id=turn_id,
+            completed=completed,
+            failed=failed,
+            interrupted=interrupted,
+        )
+        result["work_receipt"] = _work_receipt
+        persist_work_receipt(agent, _work_receipt)
+    except Exception:
+        logger.debug("work receipt assembly or persistence failed", exc_info=True)
     if agent._tool_guardrail_halt_decision is not None:
         result["guardrail"] = agent._tool_guardrail_halt_decision.to_metadata()
     # Persistence failures already set failed=True; also stamp `error` so the gateway

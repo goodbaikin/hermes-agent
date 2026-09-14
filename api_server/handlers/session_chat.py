@@ -193,6 +193,7 @@ async def handle_session_chat(
         "messages": result.get("messages", []),
         "last_reasoning": result.get("last_reasoning"),
         "response_previewed": result.get("response_previewed", False),
+        "work_receipt": result.get("work_receipt"),
         "usage": usage,
     })
 
@@ -640,6 +641,7 @@ async def handle_session_chat_stream(
             "interrupted": interrupted,
             "failed": failed,
             "error": error_message if failed else None,
+            "work_receipt": result.get("work_receipt"),
         }))
         if failed and not interrupted:
             await response.write(_encode_sse("run.failed", {
@@ -653,6 +655,7 @@ async def handle_session_chat_stream(
                 "error": error_message,
                 "api_calls": result.get("api_calls"),
                 "usage": usage,
+                "work_receipt": result.get("work_receipt"),
             }))
         else:
             await response.write(_encode_sse("run.completed", {
@@ -664,6 +667,7 @@ async def handle_session_chat_stream(
                 "interrupted": interrupted,
                 "api_calls": result.get("api_calls"),
                 "usage": usage,
+                "work_receipt": result.get("work_receipt"),
             }))
         await response.write(_encode_sse("done", {"session_id": actual_session_id, "run_id": run_id, "state": "final"}))
     except (ConnectionResetError, ConnectionAbortedError, BrokenPipeError, OSError):
