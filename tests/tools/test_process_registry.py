@@ -808,6 +808,34 @@ class TestSpawnEnvSanitization:
         assert env.commands[1][0] == "kill -0 \"$(cat '/path with spaces/hermes_bg.pid' 2>/dev/null)\" 2>/dev/null; echo $?"
         assert env.commands[2][0] == "cat '/path with spaces/hermes_bg.exit' 2>/dev/null"
 
+    def test_node_poller_appends_chunks_until_exit_output_is_drained(self, registry):
+        session = _make_session(sid="proc_node")
+        session.exited = False
+
+        class FakeEnv:
+            def __init__(self):
+                self.responses = iter([
+                    {
+                        "running": False, "exitCode": 0, "stdout": "first ",
+                        "outputPending": True,
+                    },
+                    {
+                        "running": False, "exitCode": 0, "stdout": "second",
+                        "outputPending": False,
+                    },
+                ])
+
+            def poll_background(self, _session_id):
+                return next(self.responses)
+
+        with patch("tools.process_registry.time.sleep", return_value=None), \
+            patch.object(registry, "_move_to_finished"):
+            registry._node_poller_loop(session, FakeEnv())
+
+        assert session.output_buffer == "first second"
+        assert session.exited is True
+        assert session.exit_code == 0
+
 
 class TestEnvPollerIncrementalRead:
     """The sandbox log poller must read only new bytes, not the whole file.

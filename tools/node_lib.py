@@ -225,6 +225,32 @@ def node_exec(node_id: str, cmd: str, timeout: int = 300, cwd: Optional[str] = N
     return result
 
 
+def node_background(
+    node_id: str,
+    action: str,
+    *,
+    cmd: str = "",
+    cwd: Optional[str] = None,
+    process_id: str = "",
+    stdout_offset: int = 0,
+    stderr_offset: int = 0,
+) -> Dict[str, Any]:
+    """Start, inspect, or stop a node-managed terminal process."""
+    params: Dict[str, Any] = {"action": action}
+    if cmd:
+        params["cmd"] = cmd
+    if cwd:
+        params["cwd"] = cwd
+    if process_id:
+        params["processId"] = process_id
+    if stdout_offset:
+        params["stdoutOffset"] = stdout_offset
+    if stderr_offset:
+        params["stderrOffset"] = stderr_offset
+    result = _parse_result(node_invoke(node_id, "terminal.background", params))
+    return result.get("payload", {})
+
+
 def node_list_dir(node_id: str, path: str) -> List[Dict[str, Any]]:
     """List directory contents on a node."""
     result_str = node_invoke(node_id, "file.list", {"path": path})

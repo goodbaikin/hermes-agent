@@ -920,11 +920,6 @@ def _plan_execution(
         if remote_node_id:
             env_type = "node"
             remote_workdir = _get_workspace_workdir()
-            if background:
-                raise _Rejected(_error_json(
-                    "Remote node terminal does not support agent-managed background execution. Run the command in foreground.",
-                    status="error",
-                ))
 
     # Fail closed under a refusal scope: the routed profile's terminal
     # policy could not be resolved, so running with the launch process's

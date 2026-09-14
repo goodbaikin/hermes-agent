@@ -92,6 +92,8 @@ def _spawn(process_registry, *, env, env_type, command, cwd, effective_task_id, 
     if env_type == "local":
         return process_registry.spawn_local(
             env_vars=env.env if hasattr(env, 'env') else None, use_pty=effective_pty, **common)
+    if env_type == "node":
+        return process_registry.spawn_via_node(env=env, **common)
     return process_registry.spawn_via_env(env=env, **common)
 
 
