@@ -363,7 +363,7 @@ async def handle_create_session(request: web.Request, *, check_auth, ensure_sess
             model=model,
             model_config=model_config,
             system_prompt=system_prompt,
-            profile=profile,
+            profile_name=profile,
             cwd=cwd,
         )
         if title:
