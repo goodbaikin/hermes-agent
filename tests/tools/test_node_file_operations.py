@@ -71,7 +71,7 @@ def test_node_file_backend_read_write_patch_search(monkeypatch):
     assert patched.success is True
     assert files["C:\\work\\sample.txt"] == "one\nTWO\nthree\n"
 
-    searched = ops.search("TWO", path="C:\\work")
+    searched = ops.search("TWO", path="C:\\work", order="discovery")
     assert searched.matches[0].path == "C:\\work\\sample.txt"
     assert searched.matches[0].line_number == 2
 
