@@ -233,6 +233,7 @@ class NodeFileOperations(FileOperations):
         offset: int = 0,
         output_mode: str = "content",
         context: int = 0,
+        order: str = "discovery",
     ) -> SearchResult:
         path = self._resolve(path)
         if context:
