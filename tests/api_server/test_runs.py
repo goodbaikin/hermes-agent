@@ -22,6 +22,7 @@ from api_server.server import StandaloneAPIServer
 from api_server.middleware import cors_middleware, security_headers_middleware
 from api_server.handlers.runs import _approval_event_choices
 from tools import approval as approval_mod
+from tools.approval_gateway_wait import _ApprovalEntry
 
 APIServerAdapter = StandaloneAPIServer
 
@@ -423,12 +424,12 @@ class TestRunEvents:
                 assert auth_adapter._run_approval_sessions[attacker_run] == attacker_run
                 assert auth_adapter._run_approval_sessions[victim_run] != auth_adapter._run_approval_sessions[attacker_run]
 
-                victim_entry = approval_mod._ApprovalEntry({
+                victim_entry = _ApprovalEntry({
                     "command": "bash -c victim-danger",
                     "description": "victim approval",
                     "pattern_keys": ["shell-c"],
                 })
-                attacker_entry = approval_mod._ApprovalEntry({
+                attacker_entry = _ApprovalEntry({
                     "command": "bash -c attacker-danger",
                     "description": "attacker approval",
                     "pattern_keys": ["shell-c"],
@@ -516,7 +517,7 @@ class TestRunLifecycleSweep:
                 assert isinstance(task, asyncio.Task)
                 assert not task.done()
 
-                pending = approval_mod._ApprovalEntry({
+                pending = _ApprovalEntry({
                     "command": "bash -c long-running",
                     "description": "approval after stream TTL",
                     "pattern_keys": ["shell-c"],
@@ -590,7 +591,7 @@ class TestRunLifecycleSweep:
         adapter._run_streams_created[run_id] = 0
         adapter._run_approval_sessions[run_id] = run_id
 
-        pending = approval_mod._ApprovalEntry({
+        pending = _ApprovalEntry({
             "command": "bash -c orphaned",
             "description": "orphaned approval",
             "pattern_keys": ["shell-c"],
