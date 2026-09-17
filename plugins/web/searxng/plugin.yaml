@@ -1,7 +1,8 @@
 name: web-searxng
 version: 1.0.0
-description: "SearXNG web search — free, self-hosted, privacy-respecting metasearch engine. Requires SEARXNG_URL pointing at your instance."
+description: "Self-hosted SearXNG search and Crawl4AI content extraction."
 author: NousResearch
 kind: backend
 provides_web_providers:
   - searxng
+  - crawl4ai
