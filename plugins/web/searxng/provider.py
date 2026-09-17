@@ -1,7 +1,7 @@
 """SearXNG search via a user-hosted instance (``/search?format=json``).
 
 Search-only — SearXNG aggregates upstream engines but does not fetch URLs.
-Env: ``SEARXNG_URL=http://localhost:8080``.
+Config: ``web.searxng_url``. ``SEARXNG_URL`` remains an operator override.
 """
 
 from __future__ import annotations
@@ -14,6 +14,19 @@ from plugins.web._common import BaseWebSearchProvider, http_get_json, provider_e
 logger = logging.getLogger(__name__)
 
 
+def _searxng_url() -> str:
+    override = provider_env("SEARXNG_URL")
+    if override:
+        return override
+    try:
+        from hermes_cli.config import load_config_readonly
+
+        web = (load_config_readonly() or {}).get("web") or {}
+        return str(web.get("searxng_url") or "").strip() if isinstance(web, dict) else ""
+    except Exception:
+        return ""
+
+
 class SearXNGWebSearchProvider(BaseWebSearchProvider):
     """Search via a user-hosted SearXNG instance."""
 
@@ -21,10 +34,13 @@ class SearXNGWebSearchProvider(BaseWebSearchProvider):
     DISPLAY_NAME = "SearXNG"
     KEY_ENV = "SEARXNG_URL"
 
+    def is_available(self) -> bool:
+        return bool(_searxng_url())
+
     def search(self, query: str, limit: int = 5) -> Dict[str, Any]:
-        base_url = provider_env("SEARXNG_URL").rstrip("/")
+        base_url = _searxng_url().rstrip("/")
         if not base_url:
-            return search_fail("SEARXNG_URL is not set")
+            return search_fail("web.searxng_url is not configured")
         data, failure = http_get_json(
             "SearXNG", f"{base_url}/search", params={"q": query, "format": "json", "pageno": 1},
             headers={"Accept": "application/json"}, timeout=15, logger=logger, reach_target=f"SearXNG at {base_url}",

@@ -1,98 +1,77 @@
-"""Crawl4AI web extract provider.
+"""Crawl4AI extraction through a self-hosted REST endpoint.
 
-Crawl4AI is an open-source LLM-friendly web crawler and scraper.
-It runs as a self-hosted REST API service.
-
-Configuration::
-
-    # ~/.hermes/config.yaml
-    CRAWL4AI_URL: http://192.168.13.10:11235
+The endpoint is behavioral configuration, not a secret::
 
     web:
-      extract_backend: "crawl4ai"
+      extract_backend: crawl4ai
+      crawl4ai_url: http://192.168.13.10:11235
+
+``CRAWL4AI_URL`` remains an operator override for existing installations.
 """
 
 from __future__ import annotations
 
 import logging
-import os
 from typing import Any, Dict, List
 
-from tools.web_providers.base import WebExtractProvider
+import httpx
+
+from agent.web_search_provider import WebSearchProvider, get_provider_env
 
 logger = logging.getLogger(__name__)
 
 
 def _get_crawl4ai_url() -> str:
-    """Resolve Crawl4AI URL from env or config.yaml."""
-    env_url = os.getenv("CRAWL4AI_URL", "").strip()
-    if env_url:
-        return env_url
+    """Resolve the profile-scoped override, then ``web.crawl4ai_url``."""
+    override = get_provider_env("CRAWL4AI_URL")
+    if override:
+        return override
     try:
-        from hermes_cli.config import load_config
-        cfg = load_config()
-        url = cfg.get("CRAWL4AI_URL", "").strip()
-        if url:
-            return url
-        # Also check web: section
-        web_cfg = cfg.get("web", {})
-        url = web_cfg.get("crawl4ai_url", "").strip()
-        if url:
-            return url
+        from hermes_cli.config import load_config_readonly
+
+        web = (load_config_readonly() or {}).get("web") or {}
+        return str(web.get("crawl4ai_url") or "").strip() if isinstance(web, dict) else ""
     except Exception:
-        pass
-    return ""
+        return ""
 
 
-class Crawl4AIExtractProvider(WebExtractProvider):
-    """Extract via a self-hosted Crawl4AI REST API instance.
+class Crawl4AIExtractProvider(WebSearchProvider):
+    """Extract pages through the user's self-hosted Crawl4AI API."""
 
-    Requires ``CRAWL4AI_URL`` to be set (e.g. ``http://192.168.13.10:11235``).
-    No API key needed — Crawl4AI is open-source and self-hosted.
-    """
-
-    def provider_name(self) -> str:
+    @property
+    def name(self) -> str:
         return "crawl4ai"
 
-    def is_configured(self) -> bool:
-        """Return True when ``CRAWL4AI_URL`` is set to a non-empty value."""
+    @property
+    def display_name(self) -> str:
+        return "Crawl4AI"
+
+    def is_available(self) -> bool:
         return bool(_get_crawl4ai_url())
 
-    def extract(self, urls: List[str], **kwargs) -> Dict[str, Any]:
-        """Extract content from the given URLs via Crawl4AI API.
+    def supports_search(self) -> bool:
+        return False
 
-        Returns normalized results::
+    def supports_extract(self) -> bool:
+        return True
 
-            {
-                "success": True,
-                "data": [
-                    {"url": str, "title": str, "content": str,
-                     "raw_content": str, "metadata": dict},
-                    ...
-                ]
-            }
-
-        On failure returns ``{"success": False, "error": str}``.
-        """
-        import httpx
-
+    def extract(self, urls: List[str], **kwargs: Any) -> List[Dict[str, Any]]:
         base_url = _get_crawl4ai_url().rstrip("/")
         if not base_url:
-            return {"success": False, "error": "CRAWL4AI_URL is not set"}
+            raise ValueError("web.crawl4ai_url is not configured")
 
-        fmt = kwargs.get("format", "markdown")
+        fmt = kwargs.get("format") or "markdown"
         results: List[Dict[str, Any]] = []
-
         for url in urls:
             try:
-                resp = httpx.post(
+                response = httpx.post(
                     f"{base_url}/extract",
                     json={"url": url, "format": fmt},
                     timeout=60,
                     headers={"Content-Type": "application/json"},
                 )
-                resp.raise_for_status()
-                data = resp.json()
+                response.raise_for_status()
+                data = response.json()
                 if data.get("success"):
                     results.append({
                         "url": data.get("url", url),
@@ -102,25 +81,16 @@ class Crawl4AIExtractProvider(WebExtractProvider):
                         "metadata": data.get("metadata", {}),
                     })
                 else:
-                    results.append({
-                        "url": url,
-                        "title": "",
-                        "content": "",
-                        "raw_content": "",
-                        "error": data.get("error", "Unknown error"),
-                    })
+                    results.append({"url": url, "title": "", "content": "", "raw_content": "",
+                                    "error": data.get("error", "Unknown error")})
             except httpx.HTTPStatusError as exc:
                 logger.warning("Crawl4AI HTTP error: %s", exc)
-                results.append({
-                    "url": url, "title": "", "content": "", "raw_content": "",
-                    "error": f"Crawl4AI returned HTTP {exc.response.status_code}",
-                })
+                results.append({"url": url, "title": "", "content": "", "raw_content": "",
+                                "error": f"Crawl4AI returned HTTP {exc.response.status_code}"})
             except httpx.RequestError as exc:
                 logger.warning("Crawl4AI request error: %s", exc)
-                results.append({
-                    "url": url, "title": "", "content": "", "raw_content": "",
-                    "error": f"Could not reach Crawl4AI at {base_url}: {exc}",
-                })
+                results.append({"url": url, "title": "", "content": "", "raw_content": "",
+                                "error": f"Could not reach Crawl4AI at {base_url}: {exc}"})
 
         logger.info("Crawl4AI extract: %d URL(s), %d results", len(urls), len(results))
-        return {"success": True, "data": results}
+        return results

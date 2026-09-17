@@ -34,6 +34,7 @@ def _clear_web_env(monkeypatch: pytest.MonkeyPatch) -> None:
     for k in (
         "BRAVE_SEARCH_API_KEY",
         "SEARXNG_URL",
+        "CRAWL4AI_URL",
         "KEENABLE_API_KEY",
         "TAVILY_API_KEY",
         "TAVILY_BASE_URL",
@@ -78,6 +79,7 @@ class TestBundledPluginsRegister:
         names = sorted(p.name for p in list_providers())
         assert names == [
             "brave-free",
+            "crawl4ai",
             "ddgs",
             "exa",
             "firecrawl",
@@ -95,6 +97,7 @@ class TestBundledPluginsRegister:
             ("brave-free", True, False),
             ("ddgs", True, False),
             ("searxng", True, False),
+            ("crawl4ai", False, True),
             ("exa", True, True),
             ("parallel", True, True),
             ("keenable", True, True),
@@ -121,7 +124,7 @@ class TestBundledPluginsRegister:
 
     @pytest.mark.parametrize(
         "plugin_name",
-        ["brave-free", "ddgs", "searxng", "exa", "parallel", "tavily", "perplexity", "firecrawl", "keenable", "xai"],
+        ["brave-free", "crawl4ai", "ddgs", "searxng", "exa", "parallel", "tavily", "perplexity", "firecrawl", "keenable", "xai"],
     )
     def test_each_plugin_has_name_and_display_name(self, plugin_name: str) -> None:
         _ensure_plugins_loaded()
@@ -160,6 +163,38 @@ class TestIsAvailable:
         assert p.is_available() is False
         monkeypatch.setenv("SEARXNG_URL", "http://localhost:8080")
         assert p.is_available() is True
+
+    def test_searxng_accepts_config_url(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        _ensure_plugins_loaded()
+        from agent.web_search_registry import get_provider
+
+        monkeypatch.setattr(
+            "hermes_cli.config.load_config_readonly",
+            lambda: {"web": {"searxng_url": "http://localhost:8080"}},
+        )
+        p = get_provider("searxng")
+        assert p is not None and p.is_available() is True
+
+    def test_crawl4ai_requires_url(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        _ensure_plugins_loaded()
+        from agent.web_search_registry import get_provider
+
+        p = get_provider("crawl4ai")
+        assert p is not None
+        assert p.is_available() is False
+        monkeypatch.setenv("CRAWL4AI_URL", "http://localhost:11235")
+        assert p.is_available() is True
+
+    def test_crawl4ai_accepts_config_url(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        _ensure_plugins_loaded()
+        from agent.web_search_registry import get_provider
+
+        monkeypatch.setattr(
+            "hermes_cli.config.load_config_readonly",
+            lambda: {"web": {"crawl4ai_url": "http://localhost:11235"}},
+        )
+        p = get_provider("crawl4ai")
+        assert p is not None and p.is_available() is True
 
     def test_keenable_requires_api_key(self, monkeypatch: pytest.MonkeyPatch) -> None:
         _ensure_plugins_loaded()
