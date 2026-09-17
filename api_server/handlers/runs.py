@@ -229,12 +229,8 @@ async def handle_runs(
 
             def _run_sync():
                 from gateway.session_context import clear_session_vars, set_session_vars
-                from tools.approval import (
-                    register_gateway_notify,
-                    reset_current_session_key,
-                    set_current_session_key,
-                    unregister_gateway_notify,
-                )
+                from tools.approval import register_gateway_notify, unregister_gateway_notify
+                from tools.approval_context import reset_current_session_key, set_current_session_key
 
                 effective_task_id = session_id or run_id
                 approval_token = None

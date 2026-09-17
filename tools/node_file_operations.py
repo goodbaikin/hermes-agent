@@ -11,18 +11,12 @@ from typing import Any, Optional
 
 from agent.lsp.remote_client import format_diagnostics
 from tools import node_lib
-from tools.file_operations import (
-    FileOperations,
-    LINTERS_INPROC,
-    PatchResult,
-    ReadResult,
-    SearchMatch,
-    SearchResult,
-    WriteResult,
-    _FAIL_CLOSED_INPROC_EXTS,
-    _normalize_line_endings,
-    _strip_bom,
+from tools.file_operations import FileOperations
+from tools.file_operations_common import (
+    PatchResult, ReadResult, SearchMatch, SearchResult, WriteResult,
+    _normalize_line_endings, _strip_bom,
 )
+from tools.file_operations_lint import LINTERS_INPROC, _FAIL_CLOSED_INPROC_EXTS
 from tools.node_invoke import node_invoke
 
 
