@@ -206,8 +206,8 @@ _SAME_KEY_NAMESPACE_SQL = (
 # earlier writer set (whitespace is part of the SQL text).
 _UPSERT_KEEP_EXISTING_SQL = ",\n".join(
     f"                       {col} = COALESCE(sessions.{col}, excluded.{col})" for col in (
-        "session_key", "chat_id", "chat_type", "thread_id", "parent_session_id", "cwd", "profile_name",
-        "git_repo_root", "origin_json", "display_name",
+        "session_key", "chat_id", "chat_type", "thread_id", "parent_session_id", "cwd", "profile",
+        "profile_name", "git_repo_root", "origin_json", "display_name",
     )
 )
 
@@ -225,7 +225,7 @@ _INHERIT_SEP = ",\n" + " " * 27
 _INHERIT_PARENT_META_SQL = (
     "UPDATE sessions\n                       SET "
     + _INHERIT_SEP.join((
-        *(_inherit_col_sql(c) for c in ("cwd", "git_repo_root", "git_branch")),
+        *(_inherit_col_sql(c) for c in ("cwd", "git_repo_root", "git_branch", "profile")),
         _inherit_col_sql("profile_name", "\n" + " " * 46 + f"AND ({_SAME_KEY_NAMESPACE_SQL})"),
     ))
     + "\n                     WHERE id = ? AND parent_session_id IS NOT NULL"
@@ -277,16 +277,17 @@ class SessionSessionsMixin:
         self, session_id: str, source: str, model: str = None, model_config: Dict[str, Any] = None,
         system_prompt: str = None, user_id: str = None, session_key: Optional[str] = None,
         chat_id: str = None, chat_type: str = None, thread_id: str = None,
-        parent_session_id: str = None, cwd: str = None, profile_name: Optional[str] = None,
+        parent_session_id: Optional[str] = None, cwd: Optional[str] = None, profile: Optional[str] = None,
+        profile_name: Optional[str] = None,
         git_repo_root: str = None, origin_json: str = None, display_name: str = None,
     ) -> None:
         """Upsert a session row, never overwriting what an earlier writer set (the gateway creates a
         bare row before create_session carries the real model/prompt). chat_id/thread_id scope gateway
-        /resume (IDOR). Children backfill from the parent; a missing profile_name is stamped with THIS
-        store's own (NULL reads as unowned).
+        /resume (IDOR). Children backfill workspace-routing ``profile`` and repository metadata from
+        the parent; a missing profile_name is stamped with THIS store's own (NULL reads as unowned).
 
         When ``parent_session_id`` is set (compression fork, delegate/subagent spawn, branch continuation)
-        and this row's own ``cwd``/``git_repo_root``/ ``git_branch``/``profile_name`` are still NULL after
+        and this row's own ``cwd``/``git_repo_root``/``git_branch``/``profile``/``profile_name`` are still NULL after
         the insert, they are backfilled from the parent row. Callers of ``create_session`` for a child
         session historically didn't propagate these fields themselves (e.g. the compression-fork path), so a
         lineage could silently lose its working directory and drop out of the project sidebar every time it
@@ -314,10 +315,10 @@ class SessionSessionsMixin:
                 """INSERT INTO sessions (
                    id, source, user_id, session_key, chat_id, chat_type, thread_id,
                    model, model_config, system_prompt, system_prompt_hash,
-                   parent_session_id, cwd, profile_name, git_repo_root,
+                   parent_session_id, cwd, profile, profile_name, git_repo_root,
                    origin_json, display_name, started_at
                 )
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                    ON CONFLICT(id) DO UPDATE SET
                        model = COALESCE(sessions.model, excluded.model),
                        model_config = CASE
@@ -353,7 +354,7 @@ class SessionSessionsMixin:
                 (
                     session_id, source, user_id, session_key, chat_id, chat_type, thread_id, model,
                     json.dumps(model_config) if model_config else None, system_prompt_hash,
-                    parent_session_id, cwd, profile_name, git_repo_root, origin_json, display_name,
+                    parent_session_id, cwd, profile, profile_name, git_repo_root, origin_json, display_name,
                     time.time(),
                 ),
             )
