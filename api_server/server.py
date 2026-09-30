@@ -860,6 +860,10 @@ class StandaloneAPIServer:
             is_session_running=self._is_session_running,
         )
 
+    async def _handle_get_session_subagents(self, request: "web.Request") -> "web.Response":
+        from api_server.handlers.subagents import handle_get_session_subagents
+        return await handle_get_session_subagents(request, adapter=self)
+
     async def _handle_get_session_control(self, request: "web.Request") -> "web.Response":
         """GET /api/sessions/{session_id}/control -- read goal and receipt state."""
         from api_server.handlers.session_control import handle_get_session_control
@@ -988,6 +992,7 @@ class StandaloneAPIServer:
     async def _handle_session_chat_stream(self, request: "web.Request") -> "web.StreamResponse":
         """POST /api/sessions/{session_id}/chat/stream -- stream a session chat turn over SSE."""
         from api_server.handlers.session_chat import handle_session_chat_stream
+        from api_server.handlers.subagents import record_subagent_event
         return await handle_session_chat_stream(
             request,
             check_auth=self._check_auth,
@@ -996,6 +1001,7 @@ class StandaloneAPIServer:
             build_user_content=self._build_user_content,
             create_agent=self._create_agent,
             cors_headers_for_origin=self._cors_headers_for_origin,
+            subagent_event_callback=lambda *args, **kwargs: record_subagent_event(self, *args, **kwargs),
             register_active_session_task=self._register_active_session_task,
             register_active_session_agent=self._register_active_session_agent,
             unregister_active_session=self._unregister_active_session,
@@ -1653,6 +1659,7 @@ class StandaloneAPIServer:
                 self._handle_get_session_inspector,
             )
             self._app.router.add_get("/api/sessions/{session_id}/control", self._handle_get_session_control)
+            self._app.router.add_get("/api/sessions/{session_id}/subagents", self._handle_get_session_subagents)
             self._app.router.add_put("/api/sessions/{session_id}/goal", self._handle_put_session_goal)
             self._app.router.add_post("/api/sessions/{session_id}/goal/action", self._handle_session_goal_action)
             self._app.router.add_get("/api/sessions/{session_id}/status", self._handle_session_status)
