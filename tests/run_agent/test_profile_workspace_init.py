@@ -1,7 +1,9 @@
 from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
 import threading
+from unittest.mock import Mock
 
+import pytest
 import run_agent
 from hermes_constants import get_hermes_home
 
@@ -24,6 +26,34 @@ def test_aiagent_resolves_profile_configured_workspace(monkeypatch, tmp_path):
     monkeypatch.setattr(profiles, "get_profile_dir", lambda name: profile_dir)
 
     assert agent_init._resolve_active_workspace(None, "webui-lite-eng") == "webui"
+
+
+@pytest.mark.parametrize("same_home, profile_workspace", [(True, ""), (True, "dev"), (False, ""), (False, "dev")])
+def test_workspace_config_reads_only_needed_unique_paths(monkeypatch, tmp_path, same_home, profile_workspace):
+    import agent.agent_init as agent_init
+    import hermes_cli.profiles as profiles
+
+    home = tmp_path / "home"
+    profile_home = home if same_home else tmp_path / "profile"
+    home.mkdir()
+    profile_home.mkdir(exist_ok=True)
+    (home / "config.yaml").write_text("active_workspace: fallback\n", encoding="utf-8")
+    (profile_home / "config.yaml").write_text(
+        f"active_workspace: {profile_workspace}\n", encoding="utf-8")
+    monkeypatch.setattr(agent_init, "get_hermes_home", lambda: home)
+    monkeypatch.setattr(profiles, "get_profile_dir", lambda _: profile_home)
+    monkeypatch.setattr("agent.workspace_manager.get_workspace_manager", lambda: SimpleNamespace(active_name="default"))
+    loader = Mock(wraps=agent_init._load_yaml_config)
+    monkeypatch.setattr(agent_init, "_load_yaml_config", loader)
+
+    expected = profile_workspace or (None if same_home else "fallback")
+    assert agent_init._resolve_active_workspace(None, "default") == expected
+    paths = [call.args[0] for call in loader.call_args_list]
+    assert paths == ([profile_home / "config.yaml", home / "config.yaml"]
+                     if not same_home and not profile_workspace else [profile_home / "config.yaml"])
+    loader.reset_mock()
+    assert agent_init._resolve_active_workspace("explicit", "default") == "explicit"
+    loader.assert_not_called()
 
 
 def test_aiagent_accepts_profile_workspace_and_forwards(monkeypatch):
