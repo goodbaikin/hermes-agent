@@ -36,7 +36,7 @@ def _normalize_session_record(record: Dict[str, Any]) -> Optional[Dict[str, Any]
         "user_id": normalized.get("user_id"),
         "model": normalized.get("model"),
         "title": normalized.get("title"),
-        "profile": normalized.get("profile"),
+        "profile": normalized.get("profile") or normalized.get("profile_name"),
         "cwd": normalized.get("cwd"),
         "started_at": normalized.get("started_at"),
         "ended_at": normalized.get("ended_at"),
