@@ -93,23 +93,24 @@ def _resolve_active_workspace(explicit_workspace: Optional[str], profile: Option
     if explicit:
         return explicit
 
-    configs: list[Dict[str, Any]] = []
+    config_paths: list[Path] = []
     if profile:
         try:
             from hermes_cli.profiles import get_profile_dir
             profile_dir = get_profile_dir(profile)
             if profile_dir:
-                configs.append(_load_yaml_config(Path(profile_dir) / "config.yaml"))
+                config_paths.append(Path(profile_dir) / "config.yaml")
         except Exception:
             pass
 
     try:
-        configs.append(_load_yaml_config(Path(get_hermes_home()) / "config.yaml"))
+        config_paths.append(Path(get_hermes_home()) / "config.yaml")
     except Exception:
         pass
 
-    for config in configs:
-        workspace_name = _workspace_from_config(config)
+    # Profiles often resolve to the active home; parse each candidate only once.
+    for path in dict.fromkeys(config_paths):
+        workspace_name = _workspace_from_config(_load_yaml_config(path))
         if workspace_name:
             return workspace_name
 

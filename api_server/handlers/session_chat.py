@@ -125,11 +125,11 @@ async def handle_session_chat(
     # display/API concern (`/messages?include_lineage=true`); feeding parent
     # compression sessions back into the model re-inflates compressed chats and
     # can trigger preflight compression on every turn.
-    history = db.get_messages_as_conversation(session_id, include_ancestors=False)
     loop = asyncio.get_event_loop()
 
     def _run():
         with _session_runtime_context(session, session_id):
+            history = db.get_messages_as_conversation(session_id, include_ancestors=False)
             agent = create_agent(
                 ephemeral_system_prompt=system_message,
                 session_id=session_id,
@@ -251,20 +251,20 @@ async def handle_session_chat_stream(
     # display/API concern (`/messages?include_lineage=true`); feeding parent
     # compression sessions back into the model re-inflates compressed chats and
     # can trigger preflight compression on every turn.
-    history = db.get_messages_as_conversation(session_id, include_ancestors=False)
+    history = []
     assistant_message_id = f"msg_asst_{uuid.uuid4().hex}"
 
     # Note: user message persistence is handled by AIAgent._flush_messages_to_session_db
     # Don't double-persist here or messages will appear twice
 
-    import queue as _q
-    stream_q: _q.Queue = _q.Queue()
+    loop = asyncio.get_running_loop()
+    stream_q: asyncio.Queue = asyncio.Queue()
 
     def _encode_sse(event_name: str, payload: Dict[str, Any]) -> bytes:
         return f"event: {event_name}\ndata: {json.dumps(payload, ensure_ascii=False)}\n\n".encode("utf-8")
 
     def _queue_event(event_name: str, payload: Dict[str, Any]) -> None:
-        stream_q.put(_encode_sse(event_name, payload))
+        loop.call_soon_threadsafe(stream_q.put_nowait, _encode_sse(event_name, payload))
 
     def _tool_map(messages: List[Dict[str, Any]]) -> Dict[str, Dict[str, Any]]:
         mapping: Dict[str, Dict[str, Any]] = {}
@@ -361,7 +361,6 @@ async def handle_session_chat_stream(
 
     agent_ref = [None]
     completed_tool_call_ids = set()
-    loop = asyncio.get_event_loop()
 
     def _make_tool_complete_callback(run_id, loop):
         """Return a tool_complete_callback that pushes tool.completed events to the SSE queue."""
@@ -396,7 +395,9 @@ async def handle_session_chat_stream(
 
     async def _run_agent_task():
         def _run():
+            nonlocal history
             with _session_runtime_context(session, session_id):
+                history = db.get_messages_as_conversation(session_id, include_ancestors=False)
                 agent = create_agent(
                     ephemeral_system_prompt=system_message,
                     session_id=session_id,
@@ -426,6 +427,8 @@ async def handle_session_chat_stream(
         return await loop.run_in_executor(None, ctx.run, _run)
 
     agent_task = asyncio.ensure_future(_run_agent_task())
+    # Wake delivery on completion, after already-scheduled callback frames.
+    agent_task.add_done_callback(lambda _: loop.call_soon(stream_q.put_nowait, None))
     if register_active_session_task is not None:
         try:
             register_active_session_task(session_id, agent_task)
@@ -472,18 +475,11 @@ async def handle_session_chat_stream(
         last_activity = time.monotonic()
         while True:
             try:
-                frame = await loop.run_in_executor(None, lambda: stream_q.get(timeout=0.5))
-            except _q.Empty:
-                if agent_task.done():
-                    while True:
-                        try:
-                            frame = stream_q.get_nowait()
-                            if frame is None:
-                                break
-                            await response.write(frame)
-                        except _q.Empty:
-                            break
-                    break
+                frame = await asyncio.wait_for(
+                    stream_q.get(),
+                    timeout=max(0.001, CHAT_COMPLETIONS_SSE_KEEPALIVE_SECONDS - (time.monotonic() - last_activity)),
+                )
+            except asyncio.TimeoutError:
                 # Send periodic keepalive to prevent client/proxy
                 # timeouts during agent init and long LLM API calls.
                 if time.monotonic() - last_activity >= CHAT_COMPLETIONS_SSE_KEEPALIVE_SECONDS:
@@ -508,11 +504,6 @@ async def handle_session_chat_stream(
                 "failed": True,
                 "error": str(e),
             }
-            # Signal SSE loop to terminate
-            try:
-                stream_q.put(None)
-            except Exception:
-                pass
 
         agent = agent_ref[0]
         actual_session_id = _agent_session_id(agent, session_id)
