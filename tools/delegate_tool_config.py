@@ -21,9 +21,8 @@ _HIGH_CONCURRENCY_WARNED = False
 MAX_DEPTH = 1  # flat by default: parent (0) -> child (1); deeper needs max_spawn_depth
 _MIN_SPAWN_DEPTH = 1  # floor for the configurable cap; MAX_DEPTH stays the default
 _LEGACY_MAX_ASYNC_WARNED = False
-# No default wall-clock cap on children: legitimate heavy work (deep reviews, research fan-outs, slow reasoning
-# models) was being killed mid-task. Stuck-child detection is the heartbeat staleness monitor;
-# delegation.child_timeout_seconds opts back in.
+# Never cap total runtime: legitimate work can exceed it. child_timeout_seconds
+# overrides the idle quiet-time budget; the existing in-tool ceiling remains a floor.
 DEFAULT_CHILD_TIMEOUT: Optional[float] = None
 
 def _cfg() -> dict:
@@ -124,18 +123,18 @@ def _get_max_async_children() -> int:
     return _get_max_concurrent_children()
 
 def _parse_timeout(raw: Any) -> Optional[float]:
-    """Seconds → None (<= 0 disables) or max(30, value). Raises on non-numeric."""
+    """Seconds → None (<= 0 uses defaults) or max(30, value). Raises on non-numeric."""
     parsed = float(raw)
     return None if parsed <= 0 else max(30.0, parsed)
 
 def _get_child_timeout() -> Optional[float]:
-    """Hard wall-clock cap for one child, or None (default: no timeout). Failures should come from what the child does
-    (API/tool errors, iteration budget), not a stopwatch; stuck children are caught by the heartbeat staleness
-    monitor. delegation.child_timeout_seconds > 0 opts in (floor 30 s); 0 or negative disables. Env fallback:
+    """Quiet-time budget for one child, or None (use existing idle/in-tool stall thresholds).
+    Activity renews the budget, including tool/model heartbeats. Positive values have a 30 s floor;
+    zero/negative values use default stall detection rather than disabling it. Env fallback:
     DELEGATION_CHILD_TIMEOUT_SECONDS."""
     return _knob(
         "child_timeout_seconds", "DELEGATION_CHILD_TIMEOUT_SECONDS", _parse_timeout, DEFAULT_CHILD_TIMEOUT,
-        "delegation.child_timeout_seconds=%r is not a valid number; using default (no timeout)",
+        "delegation.child_timeout_seconds=%r is not a valid number; using default stall thresholds",
     )
 
 def _get_max_spawn_depth() -> int:
