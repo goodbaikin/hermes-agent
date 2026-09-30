@@ -210,6 +210,7 @@ async def handle_session_chat_stream(
     register_active_session_task=None,
     register_active_session_agent=None,
     unregister_active_session=None,
+    subagent_event_callback=None,
 ) -> web.StreamResponse:
     """POST /api/sessions/{session_id}/chat/stream -- stream a session chat turn over SSE."""
     auth_err = check_auth(request)
@@ -318,6 +319,16 @@ async def handle_session_chat_stream(
         })
 
     def _on_tool_progress(event_type, name, preview, args, **kwargs):
+        if event_type.startswith("subagent."):
+            def _publish_subagent():
+                event = subagent_event_callback(session_id, event_type, name, **kwargs)
+                if event is not None:
+                    kind, payload = event
+                    _queue_event(kind, {**payload, "session_id": session_id, "run_id": run_id})
+
+            if subagent_event_callback is not None:
+                loop.call_soon_threadsafe(_publish_subagent)
+            return
         if name == "_thinking":
             _queue_event(
                 "tool.progress",
