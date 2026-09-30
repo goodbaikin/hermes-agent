@@ -621,6 +621,7 @@ class StandaloneAPIServer:
         tool_start_callback=None,
         tool_complete_callback=None,
         profile: Optional[str] = None,
+        reasoning_callback=None,
     ) -> Any:
         """
         Create an AIAgent instance using the gateway's runtime config.
@@ -678,6 +679,7 @@ class StandaloneAPIServer:
                             session_id=session_id,
                             gateway_session_key=gateway_session_key,
                             stream_delta_callback=stream_delta_callback,
+                            reasoning_callback=reasoning_callback,
                             tool_progress_callback=tool_progress_callback,
                             tool_start_callback=tool_start_callback,
                             tool_complete_callback=tool_complete_callback,
@@ -716,14 +718,11 @@ class StandaloneAPIServer:
             if cached is not None:
                 if getattr(cached, "_api_server_cache_signature", None) == cache_signature:
                     # Update callbacks (they may differ per request)
-                    if stream_delta_callback:
-                        cached.stream_delta_callback = stream_delta_callback
-                    if tool_progress_callback:
-                        cached.tool_progress_callback = tool_progress_callback
-                    if tool_start_callback:
-                        cached.tool_start_callback = tool_start_callback
-                    if tool_complete_callback:
-                        cached.tool_complete_callback = tool_complete_callback
+                    cached.stream_delta_callback = stream_delta_callback
+                    cached.reasoning_callback = reasoning_callback
+                    cached.tool_progress_callback = tool_progress_callback
+                    cached.tool_start_callback = tool_start_callback
+                    cached.tool_complete_callback = tool_complete_callback
                     # Update ephemeral system prompt if provided
                     if ephemeral_system_prompt is not None:
                         cached.ephemeral_system_prompt = ephemeral_system_prompt
@@ -752,6 +751,7 @@ class StandaloneAPIServer:
             gateway_session_key=gateway_session_key,
             platform="api_server",
             stream_delta_callback=stream_delta_callback,
+            reasoning_callback=reasoning_callback,
             tool_progress_callback=tool_progress_callback,
             tool_start_callback=tool_start_callback,
             tool_complete_callback=tool_complete_callback,

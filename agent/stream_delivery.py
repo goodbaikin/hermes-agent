@@ -337,6 +337,19 @@ class StreamDeliveryMixin:
         """Notify the display layer that the model is generating tool call arguments (spinner for large payloads)."""
         self._call_quietly(self.tool_gen_callback, tool_name)
 
+    def _fire_tool_arguments_delta(self, tool_call_id: str, tool_name: str, delta: str) -> None:
+        """Display-only raw JSON fragments; execution still waits for the assembled call."""
+        if not delta or not tool_call_id or tool_name.rsplit(".", 1)[-1] not in {"patch", "write_file"}:
+            return
+        if self._stream_writer_superseded():
+            self._note_dropped_stream_writer("_fire_tool_arguments_delta")
+            return
+        callback = getattr(self, "tool_progress_callback", None)
+        if callback is not None:
+            self._call_quietly(lambda: callback(
+                "tool.arguments.delta", tool_name, None, None, tool_call_id=tool_call_id, delta=delta,
+            ))
+
     def _has_stream_consumers(self) -> bool:
         """Return True if any streaming consumer is registered."""
         try:
