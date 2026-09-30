@@ -335,20 +335,20 @@ By default there is **no wall-clock timeout** on subagents. Children fail only f
 
 Genuinely stuck children are still detected: the heartbeat staleness monitor stops refreshing the parent's activity when a child makes no progress (no API calls, no tool starts, and no activity-timestamp ticks), letting the gateway inactivity timeout fire on a truly wedged worker. An in-flight model wait still counts as progress — subagents refresh the activity clock while waiting on the provider, so a slow local / long-prefill completion is not treated as stalled.
 
-If you want a hard cap anyway (e.g. cost control on unattended cron-driven delegation), opt in per-install:
+The synchronous path also detects stalled children directly, without relying on a gateway. To adjust its inactivity budget:
 
 ```yaml
 delegation:
-  child_timeout_seconds: 0     # default: 0 = no timeout
-  # child_timeout_seconds: 1800  # opt-in hard cap (floor 30s)
+  child_timeout_seconds: 0     # default idle/in-tool inactivity thresholds
+  # child_timeout_seconds: 1800  # idle inactivity budget (floor 30s), renewed by progress
 ```
 
-A positive value enforces a hard wall-clock limit on each child; `0` or a negative value disables it.
+A positive value sets the idle inactivity budget (minimum 30 seconds). Advancing activity renews the budget, so useful work can run beyond it. While inside a tool, the threshold is at least 1200 seconds. Zero or a negative value uses the default thresholds (450 seconds idle, 1200 seconds in a tool); it does not disable stall detection.
 
-When a configured cap fires, the child's result carries structured timeout
+When the inactivity watchdog fires, the child's result carries structured timeout
 metadata alongside the error message so parents and hooks can distinguish a
-stopwatch kill from other failures without parsing text: `timeout_seconds`
-(the configured cap), `timed_out_after_seconds` (actual wall clock), and
+stall from other failures without parsing text: `timeout_seconds`
+(the effective inactivity threshold), `timed_out_after_seconds` (actual wall clock), and
 `timeout_phase` (`before_first_llm_call` when the child never reached its
 first request, `after_llm_calls` otherwise). All three are `null` on
 non-timeout errors.
@@ -364,7 +364,7 @@ A subagent that fails — non-retryable provider error (404/400), timeout, crash
 Error text is reduced to the single most informative line (the exception message, not a traceback wall) and capped in length.
 
 :::tip Diagnostic dump on zero-call timeout
-With a hard cap configured, if a subagent times out having made **zero** API calls (usually: provider unreachable, auth failure, or tool-schema rejection), `delegate_task` writes a structured diagnostic to `~/.hermes/logs/subagent-timeout-<session>-<timestamp>.log` containing the subagent's config snapshot, credential-resolution trace, any early error messages, and stack traces for **all** live threads (not just the child's own) — a child parked waiting on a nested helper thread is indistinguishable from a slow provider without the full picture.
+If a subagent times out having made **zero** API calls (usually: provider unreachable, auth failure, or tool-schema rejection), `delegate_task` writes a structured diagnostic to `~/.hermes/logs/subagent-timeout-<session>-<timestamp>.log` containing the subagent's config snapshot, credential-resolution trace, any early error messages, and stack traces for **all** live threads (not just the child's own) — a child parked waiting on a nested helper thread is indistinguishable from a slow provider without the full picture.
 :::
 
 ## Stall Detection for Background Subagents

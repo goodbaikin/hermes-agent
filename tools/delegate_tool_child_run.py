@@ -330,6 +330,51 @@ def _create_isolated_worktree(parent_agent: Any, parent_task_id: Any, subagent_i
         )
     return None
 
+class _ChildInactivityTimeout(FuturesTimeoutError):
+    def __init__(self, seconds: float):
+        super().__init__(f"No subagent activity for {seconds}s")
+        self.seconds = seconds
+
+
+def _await_child_future(future: Any, child: Any, child_timeout: Optional[float]):
+    """Bound quiet time, not useful work; a stopped worker gets the existing async grace window."""
+    from tools.delegate_tool import (
+        _HEARTBEAT_INTERVAL, _HEARTBEAT_STALE_CYCLES_IDLE, _HEARTBEAT_STALE_CYCLES_IN_TOOL,
+    )
+    from tools.async_delegation import _STALL_GRACE_SECONDS
+    quiet_since = time.monotonic()
+    token, in_tool, interrupted_at = None, False, None
+    while True:
+        if future.done():
+            return future.result()  # A TimeoutError raised BY the child is not our watchdog.
+        now = time.monotonic()
+        if interrupted_at is not None or getattr(child, "_interrupt_requested", False) is True:
+            if interrupted_at is None:
+                interrupted_at = now
+            if now - interrupted_at >= _STALL_GRACE_SECONDS:
+                raise InterruptedError("Subagent did not finish within the interruption grace window")
+            remaining = _STALL_GRACE_SECONDS - (now - interrupted_at)
+        else:
+            try:
+                summary = child.get_activity_summary()
+                new_token = (summary.get("api_call_count", 0), summary.get("current_tool"), summary.get("last_activity_ts"))
+                in_tool = bool(summary.get("current_tool"))
+                if new_token != token:
+                    token, quiet_since = new_token, now
+            except Exception:
+                pass  # Unreadable activity must not refresh the watchdog.
+            idle_limit = child_timeout or _HEARTBEAT_INTERVAL * _HEARTBEAT_STALE_CYCLES_IDLE
+            limit = max(idle_limit, _HEARTBEAT_INTERVAL * _HEARTBEAT_STALE_CYCLES_IN_TOOL) if in_tool else idle_limit
+            if now - quiet_since >= limit:
+                raise _ChildInactivityTimeout(limit)
+            remaining = limit - (now - quiet_since)
+        try:
+            return future.result(timeout=min(1.0, remaining))
+        except FuturesTimeoutError:
+            if future.done():
+                return future.result()
+
+
 def _defer_close_after_timeout(child: Any, child_future: Any) -> None:
     """Hand ``child.close()`` to a Future done-callback and drain its transports.
 
@@ -633,7 +678,7 @@ class _ChildRun:
         """Run the child's conversation on a daemon worker: ``(result, None, False)`` or ``(None, error_entry,
         close_deferred)`` on timeout/exception.
 
-        Hard timeout is off by default (``result(timeout=None)``; stuck children are the heartbeat's job). Daemon
+        Quiet-time watchdog follows child activity, even without a parent heartbeat. Daemon
         worker: an abandoned timed-out child on a non-daemon thread would block interpreter exit at atexit join. The
         worker installs a non-interactive approval callback (deny/approve per delegation.subagent_auto_approve) so
         dangerous-command prompts never fall back to ``input()`` and deadlock the parent TUI. On failure: steer
@@ -662,7 +707,7 @@ class _ChildRun:
 
         future = executor.submit(contextvars.copy_context().run, _run_with_thread_capture)
         try:
-            return future.result(timeout=child_timeout), None, False
+            return _await_child_future(future, child, child_timeout), None, False
         except Exception as wait_exc:
             exc: BaseException = wait_exc  # ``as`` targets are unbound after the except block
         finally:
@@ -671,7 +716,10 @@ class _ChildRun:
 
         _late_pending_steer = self.close_steering()
         _signal_child_stop(child)
-        is_timeout = isinstance(exc, (FuturesTimeoutError, TimeoutError))
+        is_timeout = isinstance(exc, _ChildInactivityTimeout)
+        is_interrupted = isinstance(exc, InterruptedError)
+        if is_timeout:
+            child_timeout = exc.seconds
         duration = self.elapsed()
         logger.warning("Subagent %d %s after %.1fs", task_index, "timed out" if is_timeout else f"raised {type(exc).__name__}", duration)
         child_api_calls = 0
@@ -683,8 +731,7 @@ class _ChildRun:
         if before_first_call:
             diagnostic_path = _dump_subagent_timeout_diagnostic(
                 child=child, task_index=task_index,
-                # is_timeout implies a cap was configured (result(timeout=None)
-                # never raises FuturesTimeoutError); guard for the type checker.
+                # Report the effective idle/in-tool quiet-time threshold.
                 timeout_seconds=float(child_timeout or 0.0), duration_seconds=float(duration),
                 worker_thread=worker_thread_holder.get("t"), goal=self.goal,
             )
@@ -694,17 +741,17 @@ class _ChildRun:
             _err = str(exc)
         elif before_first_call:
             _err = (
-                f"Subagent timed out after {child_timeout}s without making any API call — the child never reached its "
+                f"Subagent timed out after {child_timeout}s without activity, without making any API call — the child never reached its "
                 f"first LLM request (prompt construction, credential resolution, or transport may be stuck)."
             )
         else:
             _err = (
-                f"Subagent timed out after {child_timeout}s with {child_api_calls} API call(s) completed — likely "
+                f"Subagent timed out after {child_timeout}s without activity, with {child_api_calls} API call(s) completed — likely "
                 f"stuck on a slow API call, tool call, or unresponsive network request."
             )
         if diagnostic_path:
             _err += f" Diagnostic: {diagnostic_path}"
-        status = "timeout" if is_timeout else "error"
+        status = "timeout" if is_timeout else "interrupted" if is_interrupted else "error"
         _error_entry = {
             "task_index": task_index, "status": status, "summary": None, "error": _err, "exit_reason": status,
             "api_calls": child_api_calls, "duration_seconds": duration,
@@ -715,7 +762,7 @@ class _ChildRun:
             "diagnostic_path": diagnostic_path,
         }
         self.finish_failed(_error_entry, _late_pending_steer, preview=f"Timed out after {duration}s" if is_timeout else str(exc))
-        close_deferred = is_timeout and not future.done()
+        close_deferred = not future.done()
         if close_deferred:
             _defer_close_after_timeout(child, future)
         return None, _error_entry, close_deferred

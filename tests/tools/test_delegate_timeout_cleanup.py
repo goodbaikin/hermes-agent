@@ -5,12 +5,16 @@ from __future__ import annotations
 import threading
 from types import SimpleNamespace
 
+import pytest
+
 from tools import delegate_tool
+from tools import async_delegation
 
 
 class _SlowUnwindingChild:
     def __init__(self) -> None:
         self.tool_progress_callback = None
+        self._interrupt_requested = False
         self._credential_pool = None
         self._delegate_saved_tool_names = []
         self._delegate_role = "leaf"
@@ -57,8 +61,13 @@ class _SlowUnwindingChild:
         self.closed.set()
 
 
-def test_timeout_does_not_close_child_while_worker_is_unwinding(monkeypatch):
+@pytest.mark.parametrize("status", ["timeout", "interrupted"])
+def test_timeout_does_not_close_child_while_worker_is_unwinding(monkeypatch, status):
     child = _SlowUnwindingChild()
+    if status == "interrupted":
+        child._interrupt_requested = True
+        child.interrupted.set()
+        monkeypatch.setattr(async_delegation, "_STALL_GRACE_SECONDS", 0.2)
     parent = SimpleNamespace(
         session_id="parent-timeout-test",
         _current_task_id=None,
@@ -75,7 +84,7 @@ def test_timeout_does_not_close_child_while_worker_is_unwinding(monkeypatch):
         parent_agent=parent,
     )
 
-    assert result["status"] == "timeout"
+    assert result["status"] == status
     assert child.unwinding.wait(timeout=1)
     try:
         assert not child.closed.is_set(), (
