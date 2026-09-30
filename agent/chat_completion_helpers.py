@@ -2454,8 +2454,10 @@ class _ToolCallAccumulator:
     for every call in a parallel batch, distinguishing them only by id, so a new
     id at an already-seen raw index is redirected to a fresh slot."""
 
-    def __init__(self):
+    def __init__(self, on_arguments_delta=None):
         self.acc: dict = {}
+        self._on_arguments_delta = on_arguments_delta
+        self._emitted_argument_parts: dict[int, int] = {}
         self._notified: set = set()
         self._last_id_at_idx: dict = {}      # raw_index -> last seen non-empty id
         self._active_slot_by_idx: dict = {}  # raw_index -> current slot in acc
@@ -2506,6 +2508,13 @@ class _ToolCallAccumulator:
         if extra is not None:
             entry["extra_content"] = _dump_if_model(extra)
         name = entry["function"]["name"]
+        if self._on_arguments_delta is not None and name and entry["id"]:
+            # Metadata can arrive after argument bytes. Flush those original fragments once,
+            # without joining/copying the growing payload on every token.
+            emitted = self._emitted_argument_parts.get(idx, 0)
+            for part in parts[emitted:]:
+                self._on_arguments_delta(entry["id"], name, part)
+            self._emitted_argument_parts[idx] = len(parts)
         if name and idx not in self._notified:
             self._notified.add(idx)
             return name
@@ -2752,7 +2761,7 @@ class _StreamingCall(StreamingWaitMonitor):
         content_parts: list = []
         reasoning_parts: list = []
         pending_text_parts: list[str] = []
-        tool_calls = _ToolCallAccumulator()
+        tool_calls = _ToolCallAccumulator(getattr(self.agent, "_fire_tool_arguments_delta", None))
         tool_calls_acc = tool_calls.acc
         finish_reason = model_name = usage_obj = None
         response_id = upstream_provider = None  # the provider's own id / serving upstream, from the chunks

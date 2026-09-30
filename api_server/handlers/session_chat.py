@@ -299,13 +299,22 @@ async def handle_session_chat_stream(
                 {"session_id": session_id, "run_id": run_id, "message_id": assistant_message_id, "delta": delta},
             )
 
+    def _on_reasoning(delta):
+        if delta:
+            _queue_event("reasoning.delta", {
+                "session_id": session_id, "run_id": run_id,
+                "message_id": assistant_message_id, "delta": delta,
+            })
+
     def _on_tool_start(tool_call_id, function_name, function_args):
+        from agent.display import build_tool_preview
         _queue_event("tool.started", {
             "session_id": session_id,
             "run_id": run_id,
             "tool_call_id": tool_call_id,
             "tool_name": function_name,
             "args": function_args,
+            "preview": build_tool_preview(function_name, function_args) or function_name,
         })
 
     def _on_tool_progress(event_type, name, preview, args, **kwargs):
@@ -317,18 +326,13 @@ async def handle_session_chat_stream(
             return
         tool_call_id = kwargs.get("tool_call_id", "")
         if event_type == "tool.started":
-            logger.info("[_on_tool_progress] tool.started name=%s tool_call_id=%s", name, tool_call_id)
-            from agent.display import build_tool_preview
-            preview = build_tool_preview(name, args) or name
-            payload = {
-                "session_id": session_id,
-                "run_id": run_id,
-                "tool_call_id": tool_call_id,
-                "tool_name": name,
-                "preview": preview,
-                "args": args,
-            }
-            _queue_event("tool.started", payload)
+            # The dedicated start callback carries the actual call id, unlike progress.
+            pass
+        elif event_type == "tool.arguments.delta":
+            _queue_event(event_type, {
+                "session_id": session_id, "run_id": run_id,
+                "tool_call_id": tool_call_id, "tool_name": name, "delta": kwargs["delta"],
+            })
         elif event_type == "tool.completed":
             # tool.completed is handled by _make_tool_complete_callback for consistent
             # tool_call_id and result_preview. Skip here to avoid double-fire.
@@ -386,8 +390,9 @@ async def handle_session_chat_stream(
                     ephemeral_system_prompt=system_message,
                     session_id=session_id,
                     stream_delta_callback=_on_delta,
+                    reasoning_callback=_on_reasoning,
                     tool_progress_callback=_on_tool_progress,
-                    tool_start_callback=None,  # tool.started is handled by tool_progress_callback to avoid double-fire
+                    tool_start_callback=_on_tool_start,
                     tool_complete_callback=_make_tool_complete_callback(run_id, loop),
                     profile=session.get("profile"),
                 )

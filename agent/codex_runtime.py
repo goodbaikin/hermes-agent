@@ -597,9 +597,11 @@ class _CodexResponseAssembler:
     # terminal_status defaults to "completed", so settlement needs an explicitly observed response.completed frame.
     saw_response_completed = False
 
-    def __init__(self, *, model, on_text_delta, on_reasoning_delta, on_commentary_message, on_first_delta):
+    def __init__(self, *, model, on_text_delta, on_reasoning_delta, on_commentary_message, on_first_delta,
+                 on_tool_arguments_delta=None):
         self.model, self.on_text_delta, self.on_reasoning_delta = model, on_text_delta, on_reasoning_delta
         self.on_commentary_message, self.on_first_delta = on_commentary_message, on_first_delta
+        self.on_tool_arguments_delta = on_tool_arguments_delta
         self.output_items: List[Any] = []
         # output_index / first-observed sequence per output item, in lockstep, so settled pending calls merge
         # back in stream order.
@@ -662,7 +664,11 @@ class _CodexResponseAssembler:
         if pending is None:
             return  # the item itself lands on output_item.done
         if "delta" in event_type:
-            pending["arguments"] += _event_field(event, "delta", "") or ""
+            delta = _event_field(event, "delta", "") or ""
+            pending["arguments"] += delta
+            item = pending["item"]
+            self._safe(self.on_tool_arguments_delta, "on_tool_arguments_delta",
+                       _event_field(item, "call_id", ""), _event_field(item, "name", ""), delta)
         elif event_type.endswith("function_call_arguments.done"):
             # Authoritative for the accumulated string; an explicit "" (zero-arg call) counts, only a
             # missing field keeps the streamed deltas.
@@ -777,7 +783,7 @@ class _CodexResponseAssembler:
 
 def _consume_codex_event_stream(
     event_iter: Any, *, model: str, on_text_delta=None, on_reasoning_delta=None, on_commentary_message=None,
-    on_first_delta=None, on_event=None, interrupt_check=None,
+    on_first_delta=None, on_event=None, interrupt_check=None, on_tool_arguments_delta=None,
 ) -> SimpleNamespace:
     """Consume a Codex Responses SSE stream into a Response-shaped ``SimpleNamespace`` (see
     :class:`_CodexResponseAssembler`; ``status`` is ``completed`` when the stream ended with content but no
@@ -790,7 +796,8 @@ def _consume_codex_event_stream(
     True breaks the loop and may raise ``TimeoutError`` / ``InterruptedError`` for request retirement that
     must not become a partial final response."""
     assembler = _CodexResponseAssembler(model=model, on_text_delta=on_text_delta, on_reasoning_delta=on_reasoning_delta,
-                                        on_commentary_message=on_commentary_message, on_first_delta=on_first_delta)
+                                        on_commentary_message=on_commentary_message, on_first_delta=on_first_delta,
+                                        on_tool_arguments_delta=on_tool_arguments_delta)
     for event in event_iter:
         if on_event is not None:
             try:
@@ -896,6 +903,11 @@ def run_codex_stream(agent, api_kwargs: dict, client: Any = None, on_first_delta
     def _on_text_delta(text: str) -> None:
         agent._codex_streamed_text_parts.append(text)
         agent._fire_stream_delta(text)
+
+    def _on_tool_arguments_delta(call_id: str, name: str, delta: str) -> None:
+        callback = getattr(agent, "_fire_tool_arguments_delta", None)
+        if _request_is_current() and callback is not None:
+            callback(call_id, name, delta)
 
     def _on_event(event: Any) -> None:  # TTFB/activity touch — once per SSE event.
         now = time.time()
@@ -1007,6 +1019,7 @@ def run_codex_stream(agent, api_kwargs: dict, client: Any = None, on_first_delta
                 final = _consume_codex_event_stream(
                     event_stream, model=model, on_text_delta=_fenced(_on_text_delta),
                     on_reasoning_delta=_fenced(lambda text: agent._fire_reasoning_delta(text)),
+                    on_tool_arguments_delta=_on_tool_arguments_delta,
                     on_commentary_message=on_commentary_message, on_first_delta=on_first_delta,
                     on_event=_fenced(_on_event), interrupt_check=_interrupt_or_superseded,
                 )
