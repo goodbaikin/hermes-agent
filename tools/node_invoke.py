@@ -13,7 +13,7 @@ API_BASE = "http://127.0.0.1:8642"
 API_KEY = "aZQU8VBHKYr!PF"
 
 
-def _api_request(path: str, method: str = "GET", body: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+def _api_request(path: str, method: str = "GET", body: Optional[Dict[str, Any]] = None, *, timeout: float = 30) -> Dict[str, Any]:
     """Make an HTTP request to the API Server."""
     url = f"{API_BASE}{path}"
     headers = {
@@ -28,7 +28,7 @@ def _api_request(path: str, method: str = "GET", body: Optional[Dict[str, Any]] 
         req = urllib.request.Request(url, headers=headers, method=method)
     
     try:
-        with urllib.request.urlopen(req, timeout=30) as resp:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
             return json.loads(resp.read().decode("utf-8"))
     except urllib.error.HTTPError as e:
         return {"ok": False, "error": {"code": "HTTP_ERROR", "message": str(e), "status": e.code}}
@@ -70,7 +70,11 @@ def node_invoke(node_id: str, command: str, params: Optional[Dict[str, Any]] = N
         "params": params or {},
         "timeoutMs": timeout_ms,
     }
-    result = _api_request(f"/v1/nodes/{node_id}/invoke", method="POST", body=body)
+    # Wait for the control-plane deadline plus HTTP response delivery time.
+    result = _api_request(
+        f"/v1/nodes/{node_id}/invoke", method="POST", body=body,
+        timeout=timeout_ms / 1000 + 5,
+    )
     return json.dumps(result, ensure_ascii=False, default=str)
 
 

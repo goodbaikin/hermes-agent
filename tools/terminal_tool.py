@@ -1111,6 +1111,13 @@ def _run_foreground(
             )
             break
         except Exception as e:
+            if env_type == "node":
+                # A lost response does not prove that remote execution stopped.
+                return _error_json(_redact_terminal_error_text(
+                    f"Node command response failed: {type(e).__name__}: {e}. "
+                    "The command may still be running; it was not automatically retried. "
+                    "Check the remote process before submitting it again."
+                ))
             if "timeout" in str(e).lower():
                 return _error_json(f"Command timed out after {effective_timeout} seconds", exit_code=124)
             # Retry on transient errors
