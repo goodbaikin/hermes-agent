@@ -165,6 +165,10 @@ class ApiRequestHooksMixin:
         max_retries: Optional[int] = None, retryable: Optional[bool] = None,
         reason: Optional[str] = None,
     ) -> None:
+        from agent.turn_usage import finish_request_metrics
+
+        ended_at = time.time()
+        finish_request_metrics(self, ended_at=ended_at, duration=ended_at - api_start_time, status="error")
         # Lazy module import (not from-import) so tests can replace lifecycle dispatch at this call site.
         with suppress(Exception):
             from hermes_cli import lifecycle as _lifecycle

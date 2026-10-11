@@ -223,6 +223,11 @@ def finish_text_response(
         final_response = None
         return _verdict("continue")
 
+    timing = getattr(agent, "_performance_turn", None)
+    if isinstance(timing, dict):
+        from time import time
+        timing["ended_at"] = time()
+        final_msg.setdefault("display_metadata", {})["performance_turn"] = dict(timing)
     append_message(messages, final_msg)
     # Make the answer durable before leaving the loop (_DB_PERSISTED_MARKER keeps
     # _persist_session idempotent). Failure must NOT abort the turn: finalize retries.

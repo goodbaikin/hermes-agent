@@ -42,6 +42,8 @@ async def test_replay_and_stream_delivery_use_one_worker(mode, tmp_path, monkeyp
 
     def create_agent(**kwargs):
         def run(content, conversation_history, **kw):
+            timing = kw["persist_user_display_metadata"]["performance_turn"]
+            assert timing["accepted_at"] <= timing["queued_at"] <= timing["worker_started_at"]
             histories.append(conversation_history)
             if mode != "chat":
                 for index in range(64):

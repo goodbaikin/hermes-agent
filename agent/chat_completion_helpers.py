@@ -1574,6 +1574,10 @@ def build_assistant_message(agent, assistant_message, finish_reason: str) -> dic
 
     if assistant_tool_calls:
         msg["tool_calls"] = [_assistant_tool_call_dict(agent, tc, i) for i, tc in enumerate(assistant_tool_calls)]
+    pending = getattr(agent, "_performance_pending", None)
+    if isinstance(pending, list) and pending:
+        msg["display_metadata"] = {"performance_requests": [dict(record) for record in pending]}
+        agent._performance_pending = []
     return msg
 
 
@@ -3361,15 +3365,21 @@ def interruptible_streaming_api_call(agent, api_kwargs: dict, *, on_first_delta=
     text token (tool-call turns suppress them) and returns a SimpleNamespace in
     the non-streaming response shape. codex_responses delegates to the already-
     streaming codex runner; cron turns and delegated children run inline."""
+    def first_progress():
+        if getattr(agent, "_performance_first_progress_at", None) is None:
+            agent._performance_first_progress_at = time.time()
+        if on_first_delta is not None:
+            on_first_delta()
+
     if agent._interrupt_requested:
         raise InterruptedError("Agent interrupted before streaming API call")
     if agent.api_mode == "codex_responses":
-        return _stream_codex_passthrough(agent, api_kwargs, on_first_delta)
+        return _stream_codex_passthrough(agent, api_kwargs, first_progress)
     if agent.api_mode == "bedrock_converse":
-        return _BedrockStream(agent, api_kwargs, on_first_delta).run()
+        return _BedrockStream(agent, api_kwargs, first_progress).run()
     # Cross-turn stale-stream circuit breaker (see ``_stale_streak()``).
     _check_stale_giveup(agent)
-    return _StreamingCall(agent, api_kwargs, on_first_delta).run()
+    return _StreamingCall(agent, api_kwargs, first_progress).run()
 
 
 __all__ = ["interruptible_api_call", "build_api_kwargs", "build_assistant_message", "try_activate_fallback",

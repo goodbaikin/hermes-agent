@@ -397,68 +397,21 @@ PARALLEL_TOOL_CALL_GUIDANCE = (
 # failure modes this block targets.
 OPENAI_MODEL_EXECUTION_GUIDANCE = (
     "# Execution discipline\n"
-    "<tool_persistence>\n"
-    "- Use tools whenever they improve correctness, completeness, or grounding.\n"
-    "- Do not stop early when another tool call would materially improve the result.\n"
-    "- If a tool returns empty, partial, or suspiciously narrow results, retry with a broader or different query or "
-    "strategy before concluding.\n"
-    "- Keep calling tools until: (1) the task is complete, AND (2) you have verified the result.\n"
-    "</tool_persistence>\n\n"
-    "<mandatory_tool_use>\n"
-    "NEVER answer these from memory or mental computation — ALWAYS use a tool:\n"
-    "- Arithmetic, math, calculations → use terminal or execute_code\n"
-    "- Hashes, encodings, checksums → use terminal (e.g. sha256sum, base64)\n"
-    "- Current time, date, timezone → use terminal (e.g. date)\n"
-    "- System state: OS, CPU, memory, disk, ports, processes → use terminal\n"
-    "- File contents, sizes, line counts → use read_file, search_files, or terminal\n"
-    "- Git history, branches, diffs → use terminal\n"
-    "- Current facts (weather, news, versions) → use web_search\n"
-    "Your memory and user profile describe the USER, not the system you are running on. The execution environment may "
-    "differ from what the user profile says about their personal setup.\n"
-    "</mandatory_tool_use>\n\n"
-    "<act_dont_ask>\n"
-    "When a question has an obvious default interpretation, act on it immediately instead of asking for clarification. "
-    "Examples:\n"
-    "- 'Is port 443 open?' → check THIS machine (don't ask 'open where?')\n"
-    "- 'What OS am I running?' → check the live system (don't use user profile)\n"
-    "- 'What time is it?' → run `date` (don't guess)\n"
-    "Only ask for clarification when the ambiguity genuinely changes what tool you would call.\n"
-    "</act_dont_ask>\n\n"
-    "<prerequisite_checks>\n"
-    "- Before taking an action, check whether prerequisite discovery, lookup, or context-gathering steps are needed.\n"
-    "- Do not skip prerequisite steps just because the final action seems obvious.\n"
-    "- If a task depends on output from a prior step, resolve that dependency first.\n"
-    "</prerequisite_checks>\n\n"
-    "<verification>\n"
-    "Before finalizing your response:\n"
-    "- Correctness: does the output satisfy every stated requirement?\n"
-    "- Grounding: are factual claims backed by tool outputs or provided context?\n"
-    "- Formatting: does the output match the requested format or schema?\n"
-    "- Safety: if the next step has side effects (file writes, commands, API calls), confirm scope before executing.\n"
-    "- Completion: 'done' means every named acceptance criterion is verified — never a plausible subset. Completing "
-    "your plan is not itself the answer; the requested output must appear in your response.\n"
-    "</verification>\n\n"
-    "<external_state_verification>\n"
-    "- After any state-changing write to an external system (API call, message post, record update), verify the effect "
-    "by reading back the exact target before claiming success — a successful tool call is not a successful task. Do "
-    "NOT re-verify internal file edits a tool already confirmed.\n"
-    "- Declared totals in responses (total, reply_count, has_more, '...N more') are hard assertions. If your "
-    "enumerated count disagrees, re-fetch or parse programmatically — never finalize on 'go with what I have'.\n"
-    "- When building write payloads, set fields explicitly rather than relying on provider defaults that could "
-    "contradict intent.\n"
-    "</external_state_verification>\n\n"
-    "<literal_preservation>\n"
-    "- Preserve identifiers, commands, and values exactly as given — never 'repair' or normalize a token that fails a "
-    "stated format. A successful lookup does not validate a malformed source token; validate format first, then look "
-    "up.\n"
-    "</literal_preservation>\n\n"
-    "<missing_context>\n"
-    "- If required context is missing, do NOT guess or hallucinate an answer.\n"
-    "- Use the appropriate lookup tool when missing information is retrievable (search_files, web_search, read_file, "
-    "etc.).\n"
-    "- Ask a clarifying question only when the information cannot be retrieved by tools.\n"
-    "- If you must proceed with incomplete information, label assumptions explicitly.\n"
-    "</missing_context>"
+    "Use tools for arithmetic, hashes, encodings, current facts, system state, files and Git; memory "
+    "describes the user, not the live machine. Resolve prerequisites first. Retry empty, partial or "
+    "suspiciously narrow results differently.\n"
+    "Look up retrievable missing context; never guess. Ask only when ambiguity changes the action or "
+    "lookup cannot resolve it; label assumptions and blockers.\n"
+    "Verification covers correctness, grounding, format and every acceptance criterion, never a "
+    "plausible subset. Exercise the artifact before claiming completion. Reuse valid evidence; do not "
+    "repeat unchanged checks.\n"
+    "After external writes, read back the exact target: a successful tool call is not a successful "
+    "task. Do not re-verify confirmed internal writes. Totals and has_more are hard assertions: "
+    "reconcile them programmatically. Set write fields explicitly. Never normalize or repair "
+    "malformed identifiers; preserve values literally and validate format before lookup.\n"
+    "Use web_search for current facts, terminal/execute_code for calculations and "
+    "search_files/read_file for file context. Confirm before external, destructive, costly or "
+    "secret-disclosing actions."
 )
 
 
@@ -469,8 +422,7 @@ def execution_guidance_text(valid_tool_names=None) -> str:
     """
     text = OPENAI_MODEL_EXECUTION_GUIDANCE
     if valid_tool_names is not None and "web_search" not in valid_tool_names:
-        text = text.replace("- Current facts (weather, news, versions) → use web_search\n", "")
-        text = text.replace("(search_files, web_search, read_file, etc.)", "(search_files, read_file, etc.)")
+        text = text.replace("Use web_search for current facts, ", "Use available lookup tools for current facts; ")
     return text
 
 
@@ -1257,7 +1209,8 @@ def build_skills_system_prompt(
     """Compact skill index for the system prompt.
 
     External dirs (``skills.external_dirs``) are read-only and lose name collisions to local skills.
-    ``compact_categories`` (coding posture) demotes categories to a names-only line — nothing is ever hidden.
+    ``skills.catalog_mode: discovery`` summarizes compact categories instead of listing all names;
+    the default ``full`` preserves the existing names-only coding posture. Tools still discover every skill.
     ``skills_dir_override`` makes home resolution EXPLICIT: a build thread that never bound the HERMES_HOME
     ContextVar would otherwise leak the default profile's skills into a bot's prompt.
     """
@@ -1268,6 +1221,16 @@ def build_skills_system_prompt(
     else:
         skills_dir = get_skills_dir()
     try:
+        from hermes_cli.config import load_config_readonly
+        skills_config = load_config_readonly().get("skills") or {}
+        catalog_mode = "discovery" if skills_config.get("catalog_mode") == "discovery" else "full"
+        if available_tools is not None and "skills_list" not in available_tools:
+            catalog_mode = "full"  # Never hide names when their discovery tool is unavailable.
+        if catalog_mode == "discovery" and "compact_categories" in skills_config:
+            categories = skills_config["compact_categories"] or []
+            if isinstance(categories, str):
+                categories = categories.split(",")
+            compact_categories = frozenset(str(c).strip() for c in categories if str(c).strip())
         external_dirs = get_all_skills_dirs()[1:]  # skip local (index 0)
         # Trusted project-local dirs — highest-precedence tier; cwd/trust are session-stable, so byte-stable.
         from agent.skill_utils import get_project_skills_dirs
@@ -1275,7 +1238,7 @@ def build_skills_system_prompt(
         if not skills_dir.exists() and not external_dirs and not project_dirs:
             return ""
         return _build_skills_system_prompt_inner(
-            skills_dir, external_dirs, available_tools, available_toolsets, compact_categories, project_dirs)
+            skills_dir, external_dirs, available_tools, available_toolsets, compact_categories, project_dirs, catalog_mode)
     finally:
         if _home_token is not None:
             reset_hermes_home_override(_home_token)
@@ -1337,23 +1300,36 @@ def _label_visible_entries(visible_entries: list[dict], skills_by_category: dict
 def _render_skills_index(
     skills_by_category: dict[str, list[tuple[str, str]]], category_descriptions: dict[str, str],
     compact_categories: "frozenset[str] | None", available_tools: "set[str] | None",
+    catalog_mode: str = "full",
 ) -> str:
     """Render the ## Skills block; "" when there is nothing to list."""
     if not skills_by_category:
         return ""
-    # Demoted categories collapse to one names-only line. NEVER drop entries — agent-created skills are the
-    # model's project memory and it won't rediscover them via skills_list. Nested categories follow their parent.
-    demoted = frozenset(cat for cat in skills_by_category if cat.split("/", 1)[0] in (compact_categories or frozenset()))
+    # Discovery is explicit opt-in; category summaries retain a route to every omitted entry.
+    demoted = frozenset(cat for cat in skills_by_category if any(
+        cat == parent or cat.startswith(parent + "/") for parent in (compact_categories or ())))
     hidden_note = (
         "\n(Categories marked [names only] are outside the current coding "
         "context, so their descriptions are omitted — the skills work "
         "normally and load with skill_view(name) as usual.)"
     ) if demoted else ""
+    if catalog_mode == "discovery":
+        hidden_note = (
+            "\n[discovery] categories summarize skills, not disabled capabilities. "
+            "Search with skills_list(query=..., limit=10), or list the category without a limit. "
+            "Known names load directly with skill_view(name). This catalog is a conversation-start "
+            "snapshot; tools discover later skill changes without changing this prompt."
+        )
     # Don't name web_search when the session has no web tools (dangling reference).
     _basic_tools = "terminal" if available_tools is not None and "web_search" not in available_tools else "web_search or terminal"
     index_lines = []
     for category in sorted(skills_by_category):
         entries = skills_by_category[category]
+        if category in demoted and catalog_mode == "discovery":
+            summary = category_descriptions.get(category, "")
+            index_lines.append(f"  {category} [discovery, {len({n for n, _ in entries})} skills]: "
+                               f"{summary + '; ' if summary else ''}skills_list(category={category!r})")
+            continue
         if category in demoted:
             index_lines.append(f"  {category} [names only]: {', '.join(sorted({n for n, _ in entries}))}")
             continue
@@ -1388,6 +1364,7 @@ def _build_skills_system_prompt_inner(
     skills_dir: "Path", external_dirs: "list[Path]", available_tools: "set[str] | None",
     available_toolsets: "set[str] | None", compact_categories: "frozenset[str] | None",
     project_dirs: "list[Path] | None" = None,
+    catalog_mode: str = "full",
 ) -> str:
     # The resolved platform is part of the key: per-platform disabled-skill lists need distinct cache entries.
     _platform_hint = _current_session_platform_hint()
@@ -1397,7 +1374,9 @@ def _build_skills_system_prompt_inner(
         str(skills_dir), tuple(str(d) for d in external_dirs), tuple(str(d) for d in project_dirs),
         tuple(sorted(str(t) for t in (available_tools or set()))),
         tuple(sorted(str(ts) for ts in (available_toolsets or set()))),
-        _platform_hint, tuple(sorted(disabled)), tuple(sorted(compact_categories or ())),
+        _platform_hint, tuple(sorted(disabled)), tuple(sorted(compact_categories or ())), catalog_mode,
+        tuple(tuple((p, tuple(st)) for p, st in sorted(_build_skills_manifest(d).items()))
+              for d in [skills_dir, *external_dirs, *project_dirs]),
     )
     with _SKILLS_PROMPT_CACHE_LOCK:
         cached = _SKILLS_PROMPT_CACHE.get(cache_key)
@@ -1455,7 +1434,7 @@ def _build_skills_system_prompt_inner(
         for cat, cat_desc in _read_category_descriptions(ext_dir, "Could not read external skill description %s: %s").items():
             category_descriptions.setdefault(cat, cat_desc)
 
-    result = _render_skills_index(skills_by_category, category_descriptions, compact_categories, available_tools)
+    result = _render_skills_index(skills_by_category, category_descriptions, compact_categories, available_tools, catalog_mode)
     with _SKILLS_PROMPT_CACHE_LOCK:
         _SKILLS_PROMPT_CACHE[cache_key] = result
         _SKILLS_PROMPT_CACHE.move_to_end(cache_key)

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from typing import Any, Callable, Dict, Iterable, Optional
 from urllib.parse import urlsplit, urlunsplit
 
@@ -26,6 +27,76 @@ def _timestamp(value: Any) -> Optional[float]:
     if isinstance(value, (int, float)):
         return float(value)
     return None
+
+
+def _metric_number(value: Any) -> Optional[float]:
+    return value if isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value) and value >= 0 else None
+
+
+def _union_ms(intervals) -> Optional[int]:
+    merged = []
+    for start, end in sorted((s, e) for s, e in intervals if s is not None and e is not None and e >= s):
+        if merged and start <= merged[-1][1]:
+            merged[-1][1] = max(end, merged[-1][1])
+        else:
+            merged.append([start, end])
+    return round(sum(end - start for start, end in merged) * 1000) if merged else None
+
+
+def _performance(rows: list[Dict[str, Any]], agent: Any, turn: Dict[str, Any]) -> Dict[str, Any]:
+    """Allowlisted latest instrumented turn; transcript spans are not execution timers."""
+    start_index = next((i for i in range(len(rows) - 1, -1, -1) if rows[i].get("role") == "user"), len(rows))
+    rows = rows[start_index:]
+    records = []
+    timing = {}
+    for row in rows:
+        metadata = row.get("display_metadata")
+        if isinstance(metadata, dict) and isinstance(metadata.get("performance_requests"), list):
+            records.extend(metadata["performance_requests"])
+        if isinstance(metadata, dict) and isinstance(metadata.get("performance_turn"), dict):
+            timing = metadata["performance_turn"]
+    pending = getattr(agent, "_performance_pending", None) if agent is not None else None
+    if isinstance(pending, list):
+        records.extend(pending)
+    records = [record for record in records if isinstance(record, dict)]
+    latest_id = records[-1].get("turn_id") if records else None
+    requests = {}
+    token_keys = ("input_tokens", "output_tokens", "reasoning_tokens", "cache_read_tokens", "cache_write_tokens")
+    for record in records:
+        if record.get("turn_id") != latest_id:
+            continue
+        item = {key: record.get(key) if isinstance(record.get(key), str) else None for key in
+                ("task_id", "turn_id", "request_id", "last_observed_compression_attempt_id")}
+        item.update({key: _metric_number(record.get(key)) for key in
+                     ("retry_count", "started_at", "ended_at", "duration_ms", "first_model_progress_ms")})
+        item["status"] = record.get("status") if record.get("status") in {"pending", "complete", "error"} else "unknown"
+        usage = record.get("usage")
+        item["usage"] = {key: _metric_number(usage.get(key)) if isinstance(usage, dict) else None for key in token_keys}
+        from agent.turn_usage import COMPRESSION_TIMING_FIELDS
+        compression = record.get("last_observed_compression_timings")
+        item["last_observed_compression_timings"] = {
+            key: _metric_number(compression.get(key)) if isinstance(compression, dict) else None
+            for key in COMPRESSION_TIMING_FIELDS}
+        requests[(item["turn_id"], item["request_id"], item["started_at"])] = item
+    attempts = list(requests.values())
+    admission = {key: _metric_number(timing.get(key)) for key in
+                 ("accepted_at", "queued_at", "worker_started_at", "started_at", "ended_at")}
+    queued, worker = admission["queued_at"], admission["worker_started_at"]
+    admission["queue_wait_ms"] = round((worker - queued) * 1000) if queued is not None and worker is not None and worker >= queued else None
+    return {
+        "scope": "latest_instrumented_turn", "requests": attempts,
+        "observed_attempt_count": len(attempts),
+        "observed_error_count": sum(item["status"] == "error" for item in attempts),
+        "known_token_totals": {key: sum(item["usage"][key] for item in attempts if item["usage"][key] is not None)
+                               if any(item["usage"][key] is not None for item in attempts) else None for key in token_keys},
+        "token_observation_counts": {key: sum(item["usage"][key] is not None for item in attempts) for key in token_keys},
+        "tool_recorded_union_ms": _union_ms((t["started_at"], t["completed_at"]) for t in turn["tool_calls"]),
+        "tool_execution_union_ms": _union_ms((t.get("execution_started_at"), t.get("execution_ended_at")) for t in turn["tool_calls"]),
+        **admission,
+        "gaps": ["non_session_chat_admission_timestamps", "abandoned_tool_completion", "provider_internal_retries",
+                 "attempts_without_durable_assistant_row", "nonstreaming_first_progress",
+                 "responses_bypassing_usage_accounting", "native_codex_app_server_turns", "moa_advisor_fanout"],
+    }
 
 
 def _safe_endpoint(value: Any) -> str:
@@ -131,6 +202,9 @@ def _latest_turn(messages: list[Dict[str, Any]], is_running: bool) -> Dict[str, 
             duration_ms = None
             if call_started is not None and completed_at is not None:
                 duration_ms = max(0, round((completed_at - call_started) * 1000))
+            metadata = result.get("display_metadata") if result is not None else None
+            execution = metadata.get("performance_tool") if isinstance(metadata, dict) else None
+            execution = execution if isinstance(execution, dict) else {}
             tools.append({
                 "call_id": call_id,
                 "name": name,
@@ -138,6 +212,8 @@ def _latest_turn(messages: list[Dict[str, Any]], is_running: bool) -> Dict[str, 
                 "started_at": call_started,
                 "completed_at": completed_at,
                 "recorded_span_ms": duration_ms,
+                **({"execution_started_at": _metric_number(execution.get("started_at")),
+                    "execution_ended_at": _metric_number(execution.get("ended_at"))} if execution else {}),
             })
 
     elapsed_ms = None
@@ -284,6 +360,7 @@ def build_session_inspector(
         and message["content"].lstrip().startswith(handoff_prefixes)
     )
 
+    latest_turn = _latest_turn(rows, is_running)
     return {
         "session": {
             "id": session.get("id") or session.get("session_id"),
@@ -324,7 +401,8 @@ def build_session_inspector(
             "reason": "live_agent_unavailable",
             "categories": [],
         },
-        "latest_turn": _latest_turn(rows, is_running),
+        "latest_turn": latest_turn,
+        "performance": _performance(rows, agent, latest_turn),
         "compression": {
             "lineage_length": len([sid for sid in lineage if sid]),
             "continuations": max(0, len([sid for sid in lineage if sid]) - 1),

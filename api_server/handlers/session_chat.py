@@ -91,6 +91,7 @@ async def handle_session_chat(
     if auth_err:
         return auth_err
 
+    accepted_at = time.time()
     requested_session_id = request.match_info["session_id"]
     db = get_session_db()
     session_id = _resolve_live_session_id(db, requested_session_id)
@@ -128,6 +129,7 @@ async def handle_session_chat(
     loop = asyncio.get_event_loop()
 
     def _run():
+        worker_started_at = time.time()
         with _session_runtime_context(session, session_id):
             history = db.get_messages_as_conversation(session_id, include_ancestors=False)
             agent = create_agent(
@@ -145,6 +147,9 @@ async def handle_session_chat(
                 user_content,
                 conversation_history=history,
                 persist_user_message=persist_text,
+                persist_user_display_metadata={"performance_turn": {
+                    "accepted_at": accepted_at, "queued_at": queued_at,
+                    "worker_started_at": worker_started_at}},
                 task_id=session_id,
             )
             actual_session_id = _agent_session_id(agent, session_id)
@@ -159,6 +164,7 @@ async def handle_session_chat(
     try:
         import contextvars
         ctx = contextvars.copy_context()
+        queued_at = time.time()
         run_task = asyncio.ensure_future(loop.run_in_executor(None, ctx.run, _run))
         if register_active_session_task is not None:
             try:
@@ -217,6 +223,7 @@ async def handle_session_chat_stream(
     if auth_err:
         return auth_err
 
+    accepted_at = time.time()
     requested_session_id = request.match_info["session_id"]
     db = get_session_db()
     session_id = _resolve_live_session_id(db, requested_session_id)
@@ -396,6 +403,7 @@ async def handle_session_chat_stream(
     async def _run_agent_task():
         def _run():
             nonlocal history
+            worker_started_at = time.time()
             with _session_runtime_context(session, session_id):
                 history = db.get_messages_as_conversation(session_id, include_ancestors=False)
                 agent = create_agent(
@@ -419,11 +427,15 @@ async def handle_session_chat_stream(
                     user_content,
                     conversation_history=history,
                     persist_user_message=persist_text,
+                    persist_user_display_metadata={"performance_turn": {
+                        "accepted_at": accepted_at, "queued_at": queued_at,
+                        "worker_started_at": worker_started_at}},
                     task_id=session_id,
                 )
 
         import contextvars
         ctx = contextvars.copy_context()
+        queued_at = time.time()
         return await loop.run_in_executor(None, ctx.run, _run)
 
     agent_task = asyncio.ensure_future(_run_agent_task())
