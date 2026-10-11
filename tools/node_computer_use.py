@@ -5,13 +5,45 @@ Provides computer_use functionality for remote nodes (Windows/Linux/macOS)
 through the node_invoke API. In workspace replace mode, calls are automatically
 routed to the active workspace's node.
 
-Schema compatible with PR #20660 (computer_use_common).
+The distinct node_computer_use registration preserves legacy coordinate actions;
+backend=cua explicitly selects the standalone driver's background transport.
 """
 
+import base64
+import hashlib
 import json
+import uuid
 from typing import Any, Dict
 
+from tools.computer_use.schema import COMPUTER_USE_SCHEMA
+
+CUA_ACTIONS = {"capture", "click", "double_click", "right_click", "type", "key", "scroll", "list_apps", "list_windows", "end_session"}
+
 from tools.node_invoke import node_invoke
+
+
+def _stage_capture(payload, session_id):
+    """Make a remote capture readable by local vision and authorized image delivery."""
+    from hermes_constants import get_hermes_home
+
+    capture = payload.get("capture", payload)
+    if not isinstance(capture, dict):
+        return
+    encoded = capture.get("screenshot_png_b64")
+    if not isinstance(encoded, str) or len(encoded) > 7 * 1024 * 1024:
+        return
+    try:
+        data = base64.b64decode(encoded, validate=True)
+    except ValueError:
+        return
+    if len(data) > 5 * 1024 * 1024 or not data.startswith(b"\x89PNG\r\n\x1a\n"):
+        return
+    folder = get_hermes_home() / "cache" / "node-media" / hashlib.sha256(session_id.encode()).hexdigest()[:24]
+    folder.mkdir(parents=True, exist_ok=True)
+    path = folder / f"{uuid.uuid4().hex}.png"
+    path.write_bytes(data)
+    capture["screenshot_path"] = str(path)
+    del capture["screenshot_png_b64"]  # Avoid putting base64 into model history.
 
 
 # Valid actions matching PR #20660 schema
@@ -36,6 +68,8 @@ def computer_use(
     region: list = None,
     redact_regions: list = None,
     node_id: str = None,
+    backend: str = "legacy",
+    session_id: str | None = None,
     **kwargs,
 ) -> str:
     """Execute a computer use action on a local or remote node.
@@ -43,7 +77,9 @@ def computer_use(
     If node_id is provided (or resolved via workspace routing), the action
     is executed on that remote node via the node_invoke API.
     """
-    if action not in VALID_ACTIONS:
+    if backend not in {"legacy", "cua"}:
+        return json.dumps({"success": False, "error": "Unsupported computer backend"})
+    if action not in (CUA_ACTIONS if backend == "cua" else VALID_ACTIONS):
         return json.dumps({"error": f"Unknown action: {action}"}, ensure_ascii=False)
 
     # Build params dict, omitting None values
@@ -59,11 +95,21 @@ def computer_use(
 
     # Remote execution via node
     if node_id:
-        result_str = node_invoke(node_id, "computer.use", params)
+        if backend == "cua":
+            if node_id == "local" or not session_id:
+                return json.dumps({"success": False, "code": "remote_session_required"})
+            params.update({k: v for k, v in kwargs.items()
+                           if k in COMPUTER_USE_SCHEMA["parameters"]["properties"] or k == "element_token"})
+            params["session"] = "hermes-" + hashlib.sha256(
+                json.dumps([node_id, session_id]).encode()).hexdigest()[:24]
+        result_str = (node_invoke(node_id, "computer.cua", params, timeout_ms=150000) if backend == "cua"
+                      else node_invoke(node_id, "computer.use", params))
         try:
             result = json.loads(result_str)
             if result.get("ok"):
                 payload = result.get("payload", {})
+                if backend == "cua" and isinstance(payload, dict):
+                    _stage_capture(payload, session_id)
                 return json.dumps(payload, ensure_ascii=False)
             else:
                 return json.dumps({
@@ -85,17 +131,21 @@ try:
     from tools.registry import registry
 
     registry.register(
-        name="computer_use",
+        name="node_computer_use",
         toolset="node",
         schema={
-            "name": "computer_use",
-            "description": "Control the desktop (screenshot, click, type, keys) on the active workspace node. In replace mode, automatically routes to the workspace's node.",
+            "name": "node_computer_use",
+            "description": "Remote desktop control. backend=legacy preserves screenshot/absolute-coordinate games (may move focus). Opt-in backend=cua requires the node's computer.cua command and running driver; capture exact pid/window_id, then use its element_token. Cua is background-only and returns action_result plus fresh capture; a delivered action is not proof of task success. No backend fallback.",
             "parameters": {
                 "type": "object",
                 "properties": {
+                    **{k: COMPUTER_USE_SCHEMA["parameters"]["properties"][k]
+                       for k in ("pid", "window_id", "mode", "coordinate", "delivery_mode", "capture_after")},
+                    "backend": {"type": "string", "enum": ["legacy", "cua"], "default": "legacy"},
+                    "element_token": {"type": "string", "description": "Opaque token from the latest Cua capture; never invent a token or use a bare index."},
                     "action": {
                         "type": "string",
-                        "enum": list(VALID_ACTIONS),
+                        "enum": sorted(VALID_ACTIONS | CUA_ACTIONS),
                         "description": "Action to perform",
                     },
                     "x": {"type": "integer", "description": "X coordinate (absolute screen pixels)"},
@@ -122,7 +172,7 @@ try:
                 "required": ["action"],
             },
         },
-        handler=lambda args, **kw: computer_use(**args),
+        handler=lambda args, **kw: computer_use(**args, session_id=kw.get("session_id") or kw.get("task_id")),
     )
 except ImportError:
     pass
