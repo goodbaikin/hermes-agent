@@ -20,6 +20,10 @@ from agent.usage_anchor import capture_usage_anchor, set_usage_anchor
 from agent.usage_pricing import estimate_usage_cost, normalize_usage
 
 logger = logging.getLogger("agent.conversation_loop")
+COMPRESSION_TIMING_FIELDS = (
+    "total_duration_ms", "aux_call_duration_ms", "queue_wait_ms", "prompt_build_ms",
+    "time_to_first_progress_ms", "summary_generation_ms", "commit_ms",
+)
 
 
 @dataclass
@@ -29,6 +33,75 @@ class ResponseUsageOutcome:
 
     compression_attempts: int
     rearmed: bool = False
+
+
+def performance_usage(raw: Any, *, provider: str = "", api_mode: str = "") -> Dict[str, Any]:
+    """Content-free canonical buckets; omitted provider fields remain unknown.
+
+    Accounting's zero defaults are intentionally not evidence of measured zeros.
+    Reasoning is a subset of output, never an additional output-token charge.
+    """
+    from agent.usage_pricing import _ANTHROPIC_USAGE_SHAPE, _CHAT_USAGE_SHAPE, _CODEX_USAGE_SHAPE
+
+    shape = (_ANTHROPIC_USAGE_SHAPE if api_mode == "anthropic_messages" or provider == "anthropic"
+             else _CODEX_USAGE_SHAPE if api_mode == "codex_responses" else _CHAT_USAGE_SHAPE)
+    cu = normalize_usage(raw, provider=provider, api_mode=api_mode)
+
+    def present(paths):
+        for path in paths:
+            value = raw
+            for key in path:
+                value = value.get(key) if isinstance(value, dict) else getattr(value, key, None)
+            if isinstance(value, (int, float)) and not isinstance(value, bool) and value >= 0:
+                return True
+        return False
+
+    keys = ("input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens", "reasoning_tokens")
+    paths = (*shape, (("output_tokens_details", "reasoning_tokens"),
+                      ("completion_tokens_details", "reasoning_tokens")))
+    buckets = {key: getattr(cu, key) if present(candidates) else None
+               for key, candidates in zip(keys, paths)}
+    if shape is not _ANTHROPIC_USAGE_SHAPE and buckets["cache_read_tokens"] is None:
+        buckets["input_tokens"] = None  # total prompt is known, but uncached input is not
+    return buckets
+
+
+def begin_request_metrics(agent: Any, *, task_id: str, turn_id: str, request_id: str,
+                          retry_count: int, started_at: float) -> None:
+    """Stage metadata for the existing transcript flush, not another database write.
+
+    Attempts without a subsequent durable assistant row remain live-only. IDs link
+    compression by observation, not by an assertion that compression caused a retry.
+    """
+    if getattr(agent, "_performance_turn_id", None) != turn_id:
+        agent._performance_turn_id = turn_id
+        agent._performance_pending = []
+    telemetry = getattr(getattr(agent, "context_compressor", None), "_last_compression_telemetry", None)
+    record = {
+        "task_id": task_id, "turn_id": turn_id, "request_id": request_id,
+        "retry_count": retry_count, "started_at": started_at, "ended_at": None,
+        "duration_ms": None, "first_model_progress_ms": None, "status": "pending",
+        "last_observed_compression_attempt_id": telemetry.get("attempt_id") if isinstance(telemetry, dict) else None,
+        "last_observed_compression_timings": {key: telemetry.get(key) for key in COMPRESSION_TIMING_FIELDS}
+        if isinstance(telemetry, dict) else None,
+        "usage": performance_usage(None),
+    }
+    agent._performance_pending.append(record)
+    agent._performance_request = record
+    agent._performance_first_progress_at = None
+
+
+def finish_request_metrics(agent: Any, *, ended_at: float, duration: float,
+                           response: Any = None, status: str = "complete") -> None:
+    record = getattr(agent, "_performance_request", None)
+    if not isinstance(record, dict):
+        return
+    record.update(ended_at=ended_at, duration_ms=max(0, round(duration * 1000)), status=status)
+    first = getattr(agent, "_performance_first_progress_at", None)
+    if isinstance(first, (int, float)) and record["started_at"] <= first <= ended_at:
+        record["first_model_progress_ms"] = round((first - record["started_at"]) * 1000)
+    record["usage"] = performance_usage(getattr(response, "usage", None),
+                                         provider=agent.provider, api_mode=agent.api_mode)
 
 
 def _loop_mod():
@@ -71,6 +144,10 @@ def record_response_usage(
     and the API-call log line (see module docstring). No-usage responses only
     consume a pending compaction verdict. Returns the loop-visible outcome."""
     rearmed = False
+    record = getattr(agent, "_performance_request", None)
+    if isinstance(record, dict):
+        finish_request_metrics(agent, ended_at=record["started_at"] + api_duration,
+                               duration=api_duration, response=response)
     compressor = agent.context_compressor
     # Count every completed provider attempt, including providers that omit usage.
     # Token/cost accounting below stays gated on real usage, but the request itself

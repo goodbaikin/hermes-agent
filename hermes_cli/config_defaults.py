@@ -529,6 +529,8 @@ DEFAULT_CONFIG = {
 
     "compression": {
         "enabled": True,
+        # Exact safe-prefix replay on direct OpenAI Chat Completions only; otherwise use auxiliary summary.
+        "preserve_cache_prefix": False,
         # checkpoint_required: fail closed before lossy compaction unless an active memory provider
         # confirms checkpoint API compatibility and completes the checkpoint.
         "checkpoint_required": False,
@@ -1330,6 +1332,9 @@ DEFAULT_CONFIG = {
     # and resolved; read-only — creation goes to ~/.hermes/skills/ unless create_dir redirects it.
     "skills": {
         "external_dirs": [],   # e.g. ["~/.agents/skills", "/shared/team-skills"]
+        # discovery summarizes compact_categories; tools retain all skills. New conversations only.
+        "catalog_mode": "full",
+        "compact_categories": [],
         # Where skill_manage-created skills go (empty = profile-local dir). When set, new skills
         # land here AND agent-facing instructions name this path; expanded (~, ${VAR}), relative to
         # HERMES_HOME, scanned alongside the local dir.

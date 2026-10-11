@@ -48,7 +48,10 @@ def _fire_pre_api_request_hook(
     turn_id: Any,
 ) -> None:
     from agent.conversation_loop import _system_prompt_for_hooks
+    from agent.turn_usage import begin_request_metrics
 
+    begin_request_metrics(agent, task_id=effective_task_id, turn_id=turn_id,
+                          request_id=api_request_id, retry_count=retry_count, started_at=api_start_time)
     try:
         from hermes_cli.lifecycle import has_hook, invoke_hook as _invoke_hook
         if has_hook("pre_api_request"):

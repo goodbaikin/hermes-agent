@@ -3327,7 +3327,30 @@ Summary generation was unavailable, so this is a best-effort deterministic fallb
             has_user_turn = self._transcript_has_real_user_turn(turns_to_summarize)
         prompt = self._build_summary_prompt(content_to_summarize, summary_budget, focus_topic, memory_context, has_user_turn)
         try:
-            content = self._call_summary_llm(prompt, prompt_started_at)
+            from agent.compaction_prefix_replay import _SUMMARY_REPLAY, prefix_summary_response
+            replay_content = None
+            try:
+                response = None
+                if _SUMMARY_REPLAY.get() is not None:
+                    instruction = self._build_summary_prompt(
+                        "The original conversation prefix above is the source material.",
+                        summary_budget, focus_topic, memory_context, has_user_turn,
+                    )
+                    response = prefix_summary_response(self, turns_to_summarize, instruction)
+                if response is not None:
+                    replay_content = extract_content_or_reasoning(response, max_reasoning_chars=8000)
+                    self._validate_summary_user_provenance(replay_content, has_user_turn)
+                    if (not replay_content.strip() or _response_finish_reason(response) == "length"
+                            or getattr(response.choices[0].message, "tool_calls", None)):
+                        raise RuntimeError("Prefix summary was empty, truncated or requested tools")
+            except AuxiliaryExplicitCancellation:
+                raise
+            except Exception:
+                replay_content = None
+                logger.debug("Prefix summary unavailable; using serialized auxiliary summary", exc_info=True)
+            if self._compression_cancelled():
+                raise AuxiliaryExplicitCancellation()
+            content = replay_content if replay_content is not None else self._call_summary_llm(prompt, prompt_started_at)
             # Strip <think> blocks: they would be stored, injected, and compounded on every iterative update.
             from agent.agent_runtime_helpers import strip_think_blocks
             content = strip_think_blocks(None, content).strip() or content

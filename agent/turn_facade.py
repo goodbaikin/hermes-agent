@@ -6,6 +6,7 @@ balanced start/finish marks. Extracted from ``run_agent.py``; every method resol
 MRO unchanged.
 """
 import logging
+import time
 import uuid
 from contextlib import suppress
 from typing import Any, Dict, List, Optional
@@ -64,6 +65,7 @@ class TurnFacadeMixin:
         }
         relay_turn_id = f"{session_id or 'session'}:{effective_task_id}:{uuid.uuid4().hex[:8]}"
         self._relay_pending_turn_id = relay_turn_id
+        self._performance_tools = {}
         relay_parent_session_id = (
             str(getattr(self, "_parent_session_id", None) or "")
             if task_context["platform"] == "subagent"
@@ -93,6 +95,12 @@ class TurnFacadeMixin:
                 return admission.early_result
             lease = admission.lease
             conversation_history = admission.conversation_history
+            admission_metadata = dict(persist_user_display_metadata or {})
+            timing = dict(admission_metadata.get("performance_turn") or {})
+            timing["started_at"] = time.time()
+            self._performance_turn = timing
+            admission_metadata["performance_turn"] = dict(timing)
+            persist_user_display_metadata = admission_metadata
 
             relay_lease = relay_runtime.SESSION_COORDINATOR.acquire_conversation(
                 profile_key=relay_runtime.current_profile_key(),

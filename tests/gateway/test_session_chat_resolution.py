@@ -61,7 +61,8 @@ async def test_chat_to_compressed_root_runs_on_current_tip(tmp_path):
         session_total_tokens = 12
         _session_db = None
 
-        def run_conversation(self, user_content, conversation_history, persist_user_message, task_id):
+        def run_conversation(self, user_content, conversation_history, persist_user_message, task_id,
+                             persist_user_display_metadata=None):
             from agent.runtime_cwd import resolve_agent_cwd
             from tools.terminal_tool import get_session_cwd
 
@@ -69,6 +70,9 @@ async def test_chat_to_compressed_root_runs_on_current_tip(tmp_path):
             assert persist_user_message == "next turn"
             assert conversation_history == [{"role": "user", "content": "tip history"}]
             assert task_id == "tip-session"
+            assert isinstance(persist_user_display_metadata, dict)
+            timing = persist_user_display_metadata["performance_turn"]
+            assert timing["accepted_at"] <= timing["queued_at"] <= timing["worker_started_at"]
             assert get_session_cwd(task_id) == str(workspace)
             assert resolve_agent_cwd() == Path(workspace)
             return {

@@ -30,31 +30,21 @@ from tools.skills_tool_dedup import (  # noqa: F401
 
 logger = logging.getLogger(__name__)
 
-# Per-session discovery cache: {cache_key: (signature, timestamp, skills_list)}. Signature =
-# per-dir max mtime of the dir and its immediate children (add/remove inside a category does
-# NOT bump the root mtime) + the disabled set (config-only change, no mtime) + platform; the
-# TTL bounds staleness from in-place SKILL.md edits, which no directory signature can see.
+# Discovery cache tracks every skill file so nested additions and in-place edits are visible immediately.
 _SKILLS_CACHE: dict = {}
 _SKILLS_CACHE_TTL_SECONDS = 30.0
 
 
 def _skills_scan_signature(dirs_to_scan, disabled) -> tuple:
-    """O(#dirs + #categories) stat-based change signature; platform is read via
-    ``agent.skill_utils.sys`` so test patches are honored."""
+    """File signatures plus configuration/platform; never invalidates the conversation prompt."""
     from agent import skill_utils as _skill_utils
     platform = getattr(getattr(_skill_utils, "sys", None), "platform", "")
     sig = []
     for d in dirs_to_scan:
-        try:
-            m = d.stat().st_mtime
-        except OSError:
-            continue
-        with suppress(OSError), os.scandir(d) as it:
-            for entry in it:
-                with suppress(OSError):
-                    if entry.is_dir(follow_symlinks=False):
-                        m = max(m, entry.stat(follow_symlinks=False).st_mtime)
-        sig.append((str(d), m))
+        for path in _skill_utils.iter_skill_index_files(d, "SKILL.md"):
+            with suppress(OSError):
+                stat = path.stat()
+                sig.append((str(path), stat.st_mtime_ns, stat.st_size))
     return (tuple(sig), frozenset(disabled), platform)
 
 
@@ -128,7 +118,7 @@ def check_skills_requirements() -> bool:
 
 
 def _get_category_from_path(skill_path: Path) -> Optional[str]:
-    """``~/.hermes/skills/mlops/axolotl/SKILL.md`` -> ``"mlops"``; active profile dir first
+    """Category path (including nested categories); active profile dir first
     (respects test monkeypatching), then skills.external_dirs."""
     dirs_to_check = [_skills_dir()]
     with suppress(Exception):
@@ -137,7 +127,7 @@ def _get_category_from_path(skill_path: Path) -> Optional[str]:
     for skills_dir in dirs_to_check:
         with suppress(ValueError):
             if len(parts := skill_path.relative_to(skills_dir).parts) >= 3:
-                return parts[0]
+                return "/".join(parts[:-2])
     return None
 
 
@@ -207,10 +197,10 @@ def _find_all_skills(*, skip_disabled: bool = False) -> List[Dict[str, Any]]:
             if any(part in _EXCLUDED_SKILL_DIRS for part in skill_md.parts):
                 continue
             try:
-                frontmatter, body = _parse_frontmatter(_read_skill_text(skill_md)[:4000])
+                frontmatter, body = _parse_frontmatter(_read_skill_text(skill_md))
                 if not skill_matches_platform(frontmatter) or not skill_matches_environment(frontmatter):
                     continue
-                name = frontmatter.get("name", skill_md.parent.name)[:MAX_NAME_LENGTH]
+                name = frontmatter.get("name", skill_md.parent.name)
                 if name in seen_names or name in disabled:
                     continue
                 description = frontmatter.get("description", "")
@@ -219,6 +209,7 @@ def _find_all_skills(*, skip_disabled: bool = False) -> List[Dict[str, Any]]:
                                         if ln and not ln.startswith("#")), description)
                 seen_names.add(name)
                 skills.append({"name": name, "description": _truncate_description(description),
+                               "_search_description": description,
                                "category": _get_category_from_path(skill_md)})
             except (UnicodeDecodeError, PermissionError) as e:
                 logger.debug("Failed to read skill file %s: %s", skill_md, e)
@@ -255,21 +246,20 @@ def skills_list(
                 all_skills.append(plugin_skill)
         except Exception:
             logger.debug("Plugin skill listing failed", exc_info=True)
-        if not all_skills:
-            return _json({"success": True, "skills": [], "categories": [],
-                          "message": "No skills found in skills/ directory."})
         if category:
-            all_skills = [s for s in all_skills if s.get("category") == category]
+            all_skills = [s for s in all_skills if s.get("category") == category
+                          or str(s.get("category") or "").startswith(category + "/")]
         search_query = str(query or "").strip().casefold()
+        match_mode = "all_terms"
         if search_query:
             terms = re.findall(r"[\w.-]+", search_query)
             ranked = []
             for skill in all_skills:
                 name = str(skill.get("name") or "").casefold()
-                description = str(skill.get("description") or "").casefold()
+                description = str(skill.get("_search_description", skill.get("description")) or "").casefold()
                 skill_category = str(skill.get("category") or "").casefold()
                 haystack = f"{name} {description} {skill_category}"
-                if terms and not all(term in haystack for term in terms):
+                if not terms or not all(term in haystack for term in terms):
                     continue
                 score = (
                     (100 if search_query == name else 0)
@@ -279,6 +269,11 @@ def skills_list(
                     + sum(1 for term in terms if term in skill_category)
                 )
                 ranked.append((score, skill))
+            if not ranked and len(terms) > 1:
+                match_mode = "any_term"
+                ranked = [(0, s) for s in all_skills
+                          if any(term in f"{s['name']} {s.get('_search_description', s.get('description'))} "
+                                 f"{s.get('category')}".casefold() for term in terms)]
             ranked.sort(key=lambda item: (
                 -item[0], item[1].get("category") or "", item[1]["name"]))
             all_skills = [skill for _, skill in ranked]
@@ -293,10 +288,17 @@ def skills_list(
                 result_limit = 10
             all_skills = all_skills[:max(1, min(50, result_limit))]
         categories = sorted({s.get("category") for s in all_skills if s.get("category")})
+        for skill in all_skills:
+            full_description = skill.pop("_search_description", skill.get("description"))
+            if full_description != skill.get("description"):
+                skill["description_truncated"] = True
         return _json({
             "success": True, "skills": all_skills, "categories": categories,
             "count": len(all_skills), "total_matches": total_matches, "query": query or "",
-            "hint": "Use skill_view(name) to see full content, tags, and linked files"})
+            "match_mode": match_mode, "has_more": total_matches > len(all_skills),
+            "omitted_count": total_matches - len(all_skills),
+            "hint": "Use skill_view(name) for full content. To list all skills, omit query and limit; "
+                    "category filtering remains available. any_term means a zero-result all_terms search was broadened."})
     except Exception as e:
         return tool_error(str(e), success=False)
 
@@ -642,7 +644,7 @@ SKILLS_LIST_SCHEMA = {
         "properties": {
             "category": {
                 "type": "string",
-                "description": "Optional exact category filter",
+                "description": "Optional category path filter (includes nested categories)",
             },
             "query": {
                 "type": "string",

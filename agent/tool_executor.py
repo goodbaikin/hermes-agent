@@ -697,7 +697,15 @@ def _dispatch_authorized_once(
         agent._iters_since_skill = 0
 
     _advance_start_order(lambda: _begin_tool_execution(agent, ref, display_index))
-    return _run_with_activity_heartbeat(agent, ref.name, lambda: execute(ref.args))
+    # Measure the authorized invocation, not approval/gate wait or transcript publication.
+    timings = getattr(agent, "_performance_tools", None)
+    timing = {"started_at": time.time(), "ended_at": None}
+    if isinstance(timings, dict):
+        timings[ref.call_id] = timing
+    try:
+        return _run_with_activity_heartbeat(agent, ref.name, lambda: execute(ref.args))
+    finally:
+        timing["ended_at"] = time.time()
 
 
 def _run_agent_tool_execution_middleware(
@@ -1043,6 +1051,11 @@ def _commit_tool_result(
     # string-safe fallback so a rejected image result never poisons history.
     _tool_content = agent._tool_result_content_for_active_model(function_name, persisted_result)
     tool_message = make_tool_result_message(function_name, _tool_content, tool_call_id, effect_disposition=effect_disposition)
+    timings = getattr(agent, "_performance_tools", None)
+    timing = timings.pop(tool_call_id, None) if isinstance(timings, dict) else None
+    if isinstance(timing, dict):
+        # Copy now: an abandoned worker finishing later must not mutate durable history.
+        tool_message["display_metadata"] = {"performance_tool": dict(timing)}
     messages.append(tool_message)
     if not _flush_session_db_after_tool_progress(agent, messages, stage=f"tool result {function_name}"):
         return None
