@@ -307,6 +307,9 @@ class StandaloneAPIServer:
         if not session_id:
             return True
 
+        from api_server.handlers.session_goal_runner import stop_session_goal_run
+        stop_session_goal_run(self._ensure_session_db(), session_id, reason)
+
         task = self._active_session_tasks.get(session_id)
         agent = (
             self._active_session_agents.get(session_id)

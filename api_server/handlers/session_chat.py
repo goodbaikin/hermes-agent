@@ -11,6 +11,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from aiohttp import web
 
 from api_server.handlers.sessions import _resolve_live_session_id
+from api_server.media import render_assistant_media
 
 logger = logging.getLogger(__name__)
 
@@ -191,7 +192,9 @@ async def handle_session_chat(
         ),
         "run_id": f"run_{uuid.uuid4().hex}",
         "model": model,
-        "final_response": result.get("final_response"),
+        "final_response": render_assistant_media(
+            result.get("final_response"), role="assistant", session_id=actual_session_id,
+            history=db.get_messages(actual_session_id)),
         "completed": result.get("completed", False),
         "partial": result.get("partial", False),
         "interrupted": result.get("interrupted", False),
@@ -402,7 +405,7 @@ async def handle_session_chat_stream(
 
     async def _run_agent_task():
         def _run():
-            nonlocal history
+            nonlocal history, session_id, assistant_message_id
             worker_started_at = time.time()
             with _session_runtime_context(session, session_id):
                 history = db.get_messages_as_conversation(session_id, include_ancestors=False)
@@ -423,29 +426,75 @@ async def handle_session_chat_stream(
                         register_active_session_agent(session_id, agent)
                     except Exception:
                         logger.debug("Failed to register active session agent %s", session_id, exc_info=True)
-                return agent.run_conversation(
-                    user_content,
-                    conversation_history=history,
-                    persist_user_message=persist_text,
-                    persist_user_display_metadata={"performance_turn": {
-                        "accepted_at": accepted_at, "queued_at": queued_at,
-                        "worker_started_at": worker_started_at}},
-                    task_id=session_id,
-                )
+                content, persisted = user_content, persist_text
+                while True:
+                    if goal_run.stop.is_set():
+                        goal_run.pause("interrupted")
+                        return {"completed": False, "interrupted": True, "messages": []}
+                    with _session_runtime_context(session, session_id):
+                        result = agent.run_conversation(
+                            content, conversation_history=history,
+                            persist_user_message=persisted,
+                            persist_user_display_metadata={"performance_turn": {
+                                "accepted_at": accepted_at, "queued_at": queued_at,
+                                "worker_started_at": worker_started_at}},
+                            task_id=session_id,
+                        )
+                    actual_id = _agent_session_id(agent, session_id)
+                    if actual_id != session_id:
+                        old_id = session_id
+                        session_id = actual_id
+                        goal_run.rotate(actual_id)
+                        _queue_event("session.created", {
+                            "session_id": actual_id, "run_id": run_id,
+                            "title": session.get("title") or "New Chat",
+                            "parent_session_id": old_id,
+                            "session": normalize_session_record(db.get_session(actual_id)),
+                        })
+                        if register_active_session_task is not None:
+                            loop.call_soon_threadsafe(register_active_session_task, actual_id, agent_task)
+                        if register_active_session_agent is not None:
+                            register_active_session_agent(actual_id, agent)
+                    prompt = goal_run.next_prompt(result, _queue_event)
+                    if not prompt or goal_run.stop.is_set():
+                        if goal_run.stop.is_set():
+                            result = {**result, "completed": False, "interrupted": True}
+                        return result
+                    # A single run lifecycle spans all goal turns: WebUI Lite
+                    # closes its upstream as soon as it sees run.completed.
+                    _queue_event("assistant.completed", {
+                        "session_id": session_id, "run_id": run_id,
+                        "message_id": assistant_message_id,
+                        "content": render_assistant_media(
+                            result.get("final_response") or "", role="assistant", session_id=session_id,
+                            history=db.get_messages(session_id)),
+                        "completed": True, "partial": False, "interrupted": False,
+                        "work_receipt": result.get("work_receipt"),
+                    })
+                    assistant_message_id = f"msg_asst_{uuid.uuid4().hex}"
+                    completed_tool_call_ids.clear()
+                    _queue_event("goal.continuing", {"session_id": session_id, "run_id": run_id})
+                    _queue_event("message.started", {
+                        "session_id": session_id, "run_id": run_id,
+                        "message": {"id": assistant_message_id, "role": "assistant"},
+                    })
+                    history = db.get_messages_as_conversation(session_id, include_ancestors=False)
+                    content = persisted = prompt
 
         import contextvars
         ctx = contextvars.copy_context()
         queued_at = time.time()
-        return await loop.run_in_executor(None, ctx.run, _run)
-
-    agent_task = asyncio.ensure_future(_run_agent_task())
-    # Wake delivery on completion, after already-scheduled callback frames.
-    agent_task.add_done_callback(lambda _: loop.call_soon(stream_q.put_nowait, None))
-    if register_active_session_task is not None:
         try:
-            register_active_session_task(session_id, agent_task)
+            return await loop.run_in_executor(None, ctx.run, _run)
         except Exception:
-            logger.debug("Failed to register active session task %s", session_id, exc_info=True)
+            goal_run.pause("agent run failed")
+            raise
+
+    from api_server.handlers.session_goal_runner import claim_session_run
+
+    goal_run = claim_session_run(db, session_id)
+    if goal_run is None:
+        return web.json_response({"error": "Session is actively running"}, status=409)
 
     sse_headers = {
         "Content-Type": "text/event-stream",
@@ -459,7 +508,19 @@ async def handle_session_chat_stream(
         sse_headers.update(cors)
 
     response = web.StreamResponse(status=200, headers=sse_headers)
-    await response.prepare(request)
+    try:
+        await response.prepare(request)
+    except BaseException:
+        goal_run.release()
+        raise
+    agent_task = asyncio.ensure_future(_run_agent_task())
+    # Wake delivery on completion, after already-scheduled callback frames.
+    agent_task.add_done_callback(lambda _: loop.call_soon(stream_q.put_nowait, None))
+    if register_active_session_task is not None:
+        try:
+            register_active_session_task(session_id, agent_task)
+        except Exception:
+            logger.debug("Failed to register active session task %s", session_id, exc_info=True)
 
     try:
         user_message_id = f"msg_user_{uuid.uuid4().hex}"
@@ -506,7 +567,7 @@ async def handle_session_chat_stream(
             last_activity = time.monotonic()
 
         try:
-            result = await agent_task
+            result = await asyncio.shield(agent_task)
         except Exception as e:
             logger.error("[session_chat] Agent task failed: %s", e)
             result = {
@@ -643,7 +704,9 @@ async def handle_session_chat_stream(
         except Exception as e:
             logger.error("[session_chat] Error building usage: %s", e)
 
-        final_content = result.get("final_response") or ""
+        final_content = render_assistant_media(
+            result.get("final_response") or "", role="assistant", session_id=actual_session_id,
+            history=db.get_messages(actual_session_id))
         completed = bool(result.get("completed", False))
         partial = bool(result.get("partial", False))
         interrupted = bool(result.get("interrupted", False))
@@ -689,19 +752,21 @@ async def handle_session_chat_stream(
                 "work_receipt": result.get("work_receipt"),
             }))
         await response.write(_encode_sse("done", {"session_id": actual_session_id, "run_id": run_id, "state": "final"}))
-    except (ConnectionResetError, ConnectionAbortedError, BrokenPipeError, OSError):
+    except (ConnectionResetError, ConnectionAbortedError, BrokenPipeError, OSError, asyncio.CancelledError):
+        goal_run.stop.set()
         agent = agent_ref[0]
         if agent is not None:
             try:
                 agent.interrupt("SSE client disconnected")
             except Exception:
                 pass
-        if not agent_task.done():
-            agent_task.cancel()
-            try:
-                await agent_task
-            except (asyncio.CancelledError, Exception):
-                pass
+        # Cancelling an executor Future does not stop its worker. Retain the
+        # session lease until persistence and the goal loop have really stopped.
+        try:
+            await asyncio.shield(agent_task)
+        except Exception:
+            logger.debug("Session worker failed during disconnect", exc_info=True)
+        goal_run.pause("SSE client disconnected")
         logger.info("Session SSE client disconnected; interrupted session %s", session_id)
 
     # Ensure response is fully closed for clean SSE termination
@@ -710,10 +775,12 @@ async def handle_session_chat_stream(
     except Exception:
         pass
     finally:
-        if unregister_active_session is not None:
+        goal_run.release()
+        for alias in goal_run.aliases:
             try:
-                unregister_active_session(session_id, agent_task)
+                if unregister_active_session is not None:
+                    unregister_active_session(alias, agent_task)
             except Exception:
-                logger.debug("Failed to unregister active session %s", session_id, exc_info=True)
+                logger.debug("Failed to unregister active session %s", alias, exc_info=True)
 
     return response
