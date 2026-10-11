@@ -6,6 +6,7 @@ from typing import Any, Dict, Optional, Tuple
 from aiohttp import web
 
 from agent.model_metadata import estimate_messages_tokens_rough
+from api_server.media import render_assistant_media
 
 logger = logging.getLogger(__name__)
 
@@ -466,6 +467,23 @@ async def handle_delete_session(request: web.Request, *, check_auth, ensure_sess
         return web.json_response({"error": str(e)}, status=500)
 
 
+def _display_messages(items, db, session_ids):
+    """Copy assistant display fields only; evidence must come from the row's own session."""
+    histories = {}
+    displayed = []
+    for item in items:
+        content = item.get("content")
+        sid = item.get("session_id", session_ids[0])
+        if (sid in session_ids and item.get("role") == "assistant"
+                and isinstance(content, str) and "MEDIA:" in content):
+            if sid not in histories:
+                histories[sid] = db.get_messages(sid)
+            content = render_assistant_media(content, role="assistant", session_id=sid, history=histories[sid])
+            item = {**item, "content": content}
+        displayed.append(item)
+    return displayed
+
+
 async def handle_get_session_messages(request: web.Request, *, check_auth, ensure_session_db) -> web.Response:
     t_start = time.time()
     auth_err = check_auth(request)
@@ -502,7 +520,8 @@ async def handle_get_session_messages(request: web.Request, *, check_auth, ensur
         count_elapsed = (t_total - t_items) * 1000
         if elapsed > 50:
             logger.warning(f"[SLOW MSG] session={resolved} total={elapsed:.0f}ms db={db_elapsed:.0f}ms count={count_elapsed:.0f}ms items={len(items)} limit={limit}")
-        payload = {"items": items, "total": total, "limit": limit, "offset": offset}
+        payload = {"items": _display_messages(items, db, lineage or [resolved]),
+                   "total": total, "limit": limit, "offset": offset}
         if include_lineage:
             payload["lineage"] = lineage
         return web.json_response(payload)
@@ -674,7 +693,7 @@ async def handle_session_messages_diff(request: web.Request, *, check_auth, ensu
             # If not found, return all (client may have stale since_id)
 
         return web.json_response({
-            "items": items,
+            "items": _display_messages(items, db, [resolved]),
             "total": len(items),
             "since": since_id or None,
             "session_id": resolved,
