@@ -58,7 +58,7 @@ async def handle_get_profile_config(
 
     try:
         from hermes_cli.profiles import get_profile_dir
-        import yaml
+        import hermes_yaml as yaml
 
         profile_dir = get_profile_dir(name)
         config_path = profile_dir / "config.yaml"

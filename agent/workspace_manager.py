@@ -58,7 +58,7 @@ class WorkspaceManager:
         """Load workspaces from config.yaml."""
         try:
             from hermes_constants import get_hermes_home
-            import yaml
+            import hermes_yaml as yaml
             import os
 
             config_path = os.path.join(get_hermes_home(), "config.yaml")
@@ -168,7 +168,7 @@ def get_profile_default_workspace() -> Optional[str]:
     """
     try:
         from hermes_constants import get_hermes_home
-        import yaml
+        import hermes_yaml as yaml
         import os
 
         config_path = os.path.join(get_hermes_home(), "config.yaml")
@@ -189,19 +189,9 @@ def save_active_workspace(workspace_name: str) -> bool:
     """
     try:
         from hermes_constants import get_hermes_home
-        import yaml
-        import os
+        from hermes_cli.config import atomic_config_write
 
-        config_path = os.path.join(get_hermes_home(), "config.yaml")
-        config = {}
-        if os.path.exists(config_path):
-            with open(config_path, "r", encoding="utf-8") as f:
-                config = yaml.safe_load(f) or {}
-
-        config["active_workspace"] = workspace_name
-
-        with open(config_path, "w", encoding="utf-8") as f:
-            yaml.dump(config, f, allow_unicode=True, sort_keys=False, default_flow_style=False)
+        atomic_config_write(get_hermes_home() / "config.yaml", {"active_workspace": workspace_name})
         return True
     except Exception:
         return False
