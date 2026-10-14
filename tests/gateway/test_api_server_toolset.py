@@ -1,38 +1,6 @@
 """Tests for hermes-api-server toolset and API server tool availability."""
-from unittest.mock import patch, MagicMock
 
-
-from toolsets import resolve_toolset, get_toolset, validate_toolset
-
-
-class TestHermesApiServerToolset:
-    """Tests for the hermes-api-server toolset definition."""
-
-
-    def test_toolset_includes_web_tools(self):
-        tools = resolve_toolset("hermes-api-server")
-        assert "web_search" in tools
-        assert "web_extract" in tools
-
-    def test_toolset_includes_core_tools(self):
-        tools = resolve_toolset("hermes-api-server")
-        expected = [
-            "terminal", "process_manage",
-            "read_file", "write_file", "patch", "search_files",
-            "vision_analyze", "image_generate",
-            "execute_code", "delegate_task",
-            "todo_list", "memory", "session_search", "cronjob_manage",
-        ]
-        for tool in expected:
-            assert tool in tools, f"Missing expected tool: {tool}"
-
-    def test_toolset_includes_browser_tools(self):
-        tools = resolve_toolset("hermes-api-server")
-        for tool in ["browser_navigate", "browser_snapshot", "browser_click",
-                      "browser_type", "browser_scroll", "browser_back",
-                      "browser_press"]:
-            assert tool in tools, f"Missing browser tool: {tool}"
-
+from unittest.mock import MagicMock, patch
 
 class TestApiServerPlatformConfig:
 

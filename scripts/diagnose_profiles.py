@@ -14,7 +14,7 @@ import json
 from pathlib import Path
 from typing import Any
 
-import yaml
+import hermes_yaml as yaml
 
 from agent.model_metadata import estimate_tokens_rough
 

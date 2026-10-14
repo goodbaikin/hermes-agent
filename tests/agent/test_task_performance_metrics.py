@@ -152,7 +152,7 @@ def test_retry_linkage_and_overlap_union_are_not_summed():
 @pytest.mark.parametrize("outcome", ["ok", "error", "blocked"])
 def test_authorized_tool_timer_and_durable_copy(tmp_path, monkeypatch, outcome):
     from agent import tool_executor as te
-    from tests.run_agent.test_tool_activity_heartbeat import _make_agent
+    from tests.agent.test_tool_activity_heartbeat import _make_agent
     agent: Any = _make_agent(monkeypatch)
     agent._performance_tools = {}
     agent._tool_guardrails = MagicMock(before_call=lambda *a: NS(allows_execution=True))

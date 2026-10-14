@@ -28,7 +28,7 @@ def _get_workspace_mode() -> str:
     """Read workspace_mode from config. Defaults to 'extend'."""
     try:
         from hermes_constants import get_hermes_home
-        import yaml
+        import hermes_yaml as yaml
         import os
 
         config_path = os.path.join(get_hermes_home(), "config.yaml")

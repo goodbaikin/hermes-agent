@@ -5,7 +5,7 @@ from types import SimpleNamespace
 
 import httpx
 import pytest
-import yaml
+import hermes_yaml as yaml
 from openai import OpenAI
 
 from agent.context_compressor import ContextCompressor, pin_summary_route
@@ -23,6 +23,7 @@ def replay(tmp_path, monkeypatch, request):
     agent = AIAgent(model=request.param, provider="openai", api_key="local-test-key",
                     base_url="https://api.openai.com/v1", api_mode="chat_completions",
                     enabled_toolsets=[], skip_memory=True, skip_context_files=True, quiet_mode=True)
+    agent._current_turn_timestamp = 1_700_000_000.0
     compressor = agent.context_compressor
     assert type(compressor) is ContextCompressor
     compressor.context_length = 100000

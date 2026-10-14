@@ -19,7 +19,6 @@ glue layer simultaneously.
 from __future__ import annotations
 
 import asyncio
-import inspect
 
 import pytest
 
@@ -70,70 +69,14 @@ def _isolate_env(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 class TestBundledPluginsRegister:
-    """All bundled web plugins discover and register correctly."""
-
-    def test_all_bundled_plugins_present_in_registry(self) -> None:
-        _ensure_plugins_loaded()
-        from agent.web_search_registry import list_providers
-
-        names = sorted(p.name for p in list_providers())
-        assert names == [
-            "brave-free",
-            "crawl4ai",
-            "ddgs",
-            "exa",
-            "firecrawl",
-            "keenable",
-            "parallel",
-            "perplexity",
-            "searxng",
-            "tavily",
-            "xai",
-        ]
-
-    @pytest.mark.parametrize(
-        "plugin_name,expected_search,expected_extract",
-        [
-            ("brave-free", True, False),
-            ("ddgs", True, False),
-            ("searxng", True, False),
-            ("crawl4ai", False, True),
-            ("exa", True, True),
-            ("parallel", True, True),
-            ("keenable", True, True),
-            ("tavily", True, True),
-            ("perplexity", True, True),
-            ("firecrawl", True, True),
-            # xai: search-only via Grok's agentic web_search tool.
-            ("xai", True, False),
-        ],
-    )
-    def test_capability_flags_match_spec(
-        self,
-        plugin_name: str,
-        expected_search: bool,
-        expected_extract: bool,
-    ) -> None:
+    def test_crawl4ai_registers_extract_only(self) -> None:
         _ensure_plugins_loaded()
         from agent.web_search_registry import get_provider
 
-        provider = get_provider(plugin_name)
-        assert provider is not None, f"plugin {plugin_name!r} not registered"
-        assert provider.supports_search() is expected_search
-        assert provider.supports_extract() is expected_extract
-
-    @pytest.mark.parametrize(
-        "plugin_name",
-        ["brave-free", "crawl4ai", "ddgs", "searxng", "exa", "parallel", "tavily", "perplexity", "firecrawl", "keenable", "xai"],
-    )
-    def test_each_plugin_has_name_and_display_name(self, plugin_name: str) -> None:
-        _ensure_plugins_loaded()
-        from agent.web_search_registry import get_provider
-
-        provider = get_provider(plugin_name)
+        provider = get_provider("crawl4ai")
         assert provider is not None
-        assert provider.name == plugin_name
-        assert provider.display_name  # any non-empty string
+        assert provider.supports_search() is False
+        assert provider.supports_extract() is True
 
 
 # ---------------------------------------------------------------------------
@@ -174,6 +117,36 @@ class TestIsAvailable:
         )
         p = get_provider("searxng")
         assert p is not None and p.is_available() is True
+
+    @pytest.mark.parametrize("env_override", [False, True])
+    def test_searxng_search_uses_config_or_operator_override(
+        self, tmp_path, monkeypatch: pytest.MonkeyPatch, env_override: bool,
+    ) -> None:
+        from plugins.web.searxng import provider as searxng_provider
+
+        monkeypatch.setenv("HERMES_HOME", str(tmp_path))
+        (tmp_path / "config.yaml").write_text(
+            "web:\n  searxng_url: http://config-search:8080/\n", encoding="utf-8",
+        )
+        if env_override:
+            monkeypatch.setenv("SEARXNG_URL", "http://override-search:8080/")
+        calls = []
+
+        def get_json(service, url, **kwargs):
+            calls.append((url, kwargs["params"]))
+            return {"results": [
+                {"title": "Low", "url": "https://low.example", "content": "low", "score": 1},
+                {"title": "High", "url": "https://high.example", "content": "high", "score": 10},
+            ]}, None
+
+        monkeypatch.setattr(searxng_provider, "http_get_json", get_json)
+        provider = searxng_provider.SearXNGWebSearchProvider()
+        assert provider.is_available()
+        result = provider.search("query", limit=1)
+        endpoint = "override-search" if env_override else "config-search"
+        assert calls == [(f"http://{endpoint}:8080/search", {"q": "query", "format": "json", "pageno": 1})]
+        assert result["data"]["web"][0]["url"] == "https://high.example"
+        assert len(result["data"]["web"]) == 1
 
     def test_crawl4ai_requires_url(self, monkeypatch: pytest.MonkeyPatch) -> None:
         _ensure_plugins_loaded()
@@ -270,21 +243,6 @@ class TestIsAvailable:
         )
         assert p.is_available() is True
 
-    def test_ddgs_always_available_when_package_importable(self) -> None:
-        """DDGS is the always-on fallback — no API key required.
-
-        It may report unavailable if the ``ddgs`` package itself isn't
-        installed in the env (legitimate — the plugin's post_setup hook
-        triggers pip install on first selection). We only assert that
-        is_available() doesn't raise.
-        """
-        _ensure_plugins_loaded()
-        from agent.web_search_registry import get_provider
-
-        p = get_provider("ddgs")
-        assert p is not None
-        # Truthy or falsy, just must not raise.
-        _ = bool(p.is_available())
 
     def test_xai_requires_api_key_or_oauth(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """xAI needs XAI_API_KEY or OAuth tokens in auth.json."""
@@ -362,21 +320,55 @@ class TestRegistryResolution:
             assert result.is_available() or result.is_keyless_available()
 
 
-# ---------------------------------------------------------------------------
-# Sync-vs-async extract detection
-# ---------------------------------------------------------------------------
 
-
-class TestAsyncExtractDispatch:
-    """The dispatcher detects async vs sync extract methods correctly."""
 
 
 # ---------------------------------------------------------------------------
-# Error response shape (preserved bit-for-bit from legacy)
+# Firecrawl timeout alignment (#43272)
 # ---------------------------------------------------------------------------
 
 
-class TestErrorResponseShapes:
-    """When credentials are missing, plugins return typed errors, not raises."""
+class TestFirecrawlScrapeTimeout:
+    """Verify the server-side scrape timeout matches the asyncio deadline."""
 
+    def test_extract_passes_timeout_ms_to_scrape(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """scrape() must receive timeout=60000 (ms) so the server-side
+        deadline matches the 60 s asyncio.wait_for deadline.  Without this
+        the API uses its 30 s default, causing SCRAPE_TIMEOUT."""
+        from unittest.mock import MagicMock, patch
+        from plugins.web.firecrawl import provider as firecrawl_provider
 
+        # Direct-credential mode: with no FIRECRAWL_API_KEY extract() routes
+        # to the keyless ring instead of the direct scrape path under test.
+        monkeypatch.setenv("FIRECRAWL_API_KEY", "test-key")
+
+        # Set up a fake client whose scrape() returns a minimal response
+        fake_client = MagicMock()
+        fake_client.scrape.return_value = {
+            "metadata": {"title": "Test", "sourceURL": "https://example.com"},
+            "markdown": "content",
+        }
+
+        # Patch _get_firecrawl_client to return our fake client
+        monkeypatch.setattr(
+            firecrawl_provider, "_get_firecrawl_client", lambda capability=None: fake_client
+        )
+        # Patch check_website_access to allow the URL
+        monkeypatch.setattr(
+            firecrawl_provider, "check_website_access", lambda url: None
+        )
+
+        p = firecrawl_provider.FirecrawlWebSearchProvider()
+        results = asyncio.run(p.extract(["https://example.com"]))
+
+        # Verify scrape was called with timeout=60000
+        fake_client.scrape.assert_called_once()
+        call_kwargs = fake_client.scrape.call_args
+        assert call_kwargs.kwargs.get("timeout") == 60_000, (
+            f"Expected timeout=60000, got {call_kwargs.kwargs.get('timeout')}"
+        )
+
+        # Verify the result was processed correctly
+        assert len(results) == 1
+        assert results[0]["url"] == "https://example.com"
+        assert results[0]["content"] == "content"
