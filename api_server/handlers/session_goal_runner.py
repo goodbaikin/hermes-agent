@@ -16,6 +16,8 @@ class SessionGoalRun:
         self.session_id = session_id
         self.aliases = {session_id}
         self.stop = threading.Event()
+        self.stop_reason = "interrupted"
+        self.clear_requested = False
 
     def rotate(self, session_id):
         with _LOCK:
@@ -30,12 +32,15 @@ class SessionGoalRun:
                     del _RUNS[(id(self.db), session_id)]
 
     def pause(self, reason):
-        session_id = _resolve_live_session_id(self.db, self.session_id)
-        session = self.db.get_session(session_id) or {}
-        with _session_profile_scope(session):
-            manager = _goal_manager(session_id)
-            if manager.is_active():
-                manager.pause(reason)
+        with _LOCK:
+            session_id = _resolve_live_session_id(self.db, self.session_id)
+            session = self.db.get_session(session_id) or {}
+            with _session_profile_scope(session):
+                manager = _goal_manager(session_id)
+                if self.clear_requested:
+                    manager.clear()
+                elif manager.is_active():
+                    manager.pause(reason)
 
     def next_prompt(self, result, publish):
         """Use the shared judge, gates, budget and lazy wait barriers, off-loop."""
@@ -43,14 +48,17 @@ class SessionGoalRun:
         with _session_profile_scope(session):
             manager = _goal_manager(self.session_id)
             if not manager.is_active():
+                publish("session.control.updated", _control_payload(self.session_id, manager, self.db))
                 return None
             if self.stop.is_set() or result.get("interrupted"):
-                manager.pause("interrupted")
+                self.pause(self.stop_reason)
+                manager = _goal_manager(self.session_id)
                 publish("session.control.updated", _control_payload(self.session_id, manager, self.db))
                 return None
             if (not result.get("completed") or result.get("failed") or result.get("partial")
                     or not str(result.get("final_response") or "").strip()):
-                manager.pause("turn did not complete successfully")
+                self.pause("turn did not complete successfully")
+                manager = _goal_manager(self.session_id)
                 publish("session.control.updated", _control_payload(self.session_id, manager, self.db))
                 return None
             from hermes_cli.goals import count_active_delegations, gather_background_processes
@@ -62,8 +70,9 @@ class SessionGoalRun:
                 active_delegations=count_active_delegations(self.session_id),
             )
             if self.stop.is_set():
-                # Interrupt can arrive while the auxiliary judge is in flight.
-                manager.pause("interrupted")
+                # Apply control again after a judge that may have saved stale state.
+                self.pause(self.stop_reason)
+                manager = _goal_manager(self.session_id)
             state = manager.state
             if (state is not None and manager.is_active()
                     and decision.get("verdict") in {"wait", "waiting"}
@@ -76,7 +85,8 @@ class SessionGoalRun:
                 return None
             while manager.is_active() and manager.is_waiting():
                 if self.stop.wait(1):
-                    manager.pause("interrupted")
+                    self.pause(self.stop_reason)
+                    manager = _goal_manager(self.session_id)
                     publish("session.control.updated", _control_payload(self.session_id, manager, self.db))
                     return None
                 # Reload so persistent pause/clear is respected while parked.
@@ -117,6 +127,7 @@ def stop_session_goal_run(db, session_id, reason="interrupted"):
     with _LOCK:
         run = _find_run(db, session_id)
         if run is not None:
+            run.stop_reason = reason
             run.stop.set()
     if run is not None:
         run.pause(reason)

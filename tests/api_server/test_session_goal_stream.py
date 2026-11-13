@@ -2,6 +2,7 @@
 import asyncio
 import json
 import threading
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -14,12 +15,16 @@ from api_server.server import StandaloneAPIServer
 from gateway.config import PlatformConfig
 from hermes_cli import goals
 from hermes_constants import get_hermes_home
-from hermes_state import SessionDB
+from hermes_state_registry import acquire
 
 
 @pytest.fixture
 def runtime(tmp_path, monkeypatch):
-    db = SessionDB(tmp_path / "state.db")
+    # Message dedupe imports agent bootstrap; this test already has its runtime.
+    monkeypatch.setattr("pm.environments.activate_dependencies", lambda root: None)
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    # GoalManager's cache accepts only registry-owned, live DB handles.
+    db = acquire(tmp_path / "state.db")
     db.ensure_session("root", source="web")
     monkeypatch.setitem(goals._DB_CACHE, str(get_hermes_home()), db)
     monkeypatch.setattr("agent.title_generator.auto_title_session", lambda **kw: None)
@@ -195,6 +200,41 @@ async def test_duplicate_guard_and_interrupt_in_every_phase(runtime, monkeypatch
             assert following.status == 200
             assert "event: done" in await asyncio.wait_for(following.text(), 10)
             assert len(calls) == 2
+    finally:
+        release.set()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("action", ["pause", "clear"])
+@pytest.mark.parametrize("phase", ["turn", "judge", "wait"])
+async def test_goal_controls_during_running_turn_judge_and_wait(runtime, monkeypatch, action, phase):
+    _, _, app, state, calls, created = runtime
+    goals.GoalManager("root").set("bounded controlled work")
+    entered, release = threading.Event(), threading.Event()
+    if phase == "turn":
+        state.hold = release
+    def judge(*args, **kwargs):
+        entered.set()
+        if phase == "judge":
+            assert release.wait(10)
+        return ("wait", "waiting", False, {"seconds": 600}, False) if phase == "wait" else (
+            "continue", "more work", False, None, False)
+    monkeypatch.setattr(goals, "judge_goal", judge)
+    try:
+        async with TestClient(TestServer(app)) as client:
+            response = await client.post("/api/sessions/root/chat/stream", json={"message": "go", "background": True})
+            if phase == "wait":
+                await read_event(response, "session.control.updated")
+            else:
+                assert await asyncio.to_thread((state.entered if phase == "turn" else entered).wait, 10)
+            control = await client.post("/api/sessions/root/goal/action", json={"action": action})
+            assert control.status == 200
+            assert not created[0]._interrupt_requested  # Pause/Clear do not kill the current turn.
+            release.set()
+            assert "event: done" in await asyncio.wait_for(response.text(), 10)
+            assert len(calls) == 1
+            goal = goals.load_goal("root")
+            assert goal.status == ("cleared" if action == "clear" else "paused")
     finally:
         release.set()
 
