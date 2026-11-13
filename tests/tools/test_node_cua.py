@@ -61,7 +61,7 @@ def test_describe_parser_refuses_incompatible_contract(output):
 def test_standalone_script_entrypoint(tmp_path):
     import node_client
     source = Path(node_client.__file__).parent
-    for name in ("hermes_node_client.py", "cua_handler.py"):
+    for name in ("hermes_node_client.py", "cua_handler.py", "node_activity.py"):
         shutil.copyfile(source / name, tmp_path / name)
     proc = subprocess.run([sys.executable, "-c",
         "import hermes_node_client as n; n.configure_runtime_features(False, True); "
@@ -93,14 +93,14 @@ def test_capture_uses_advertised_structured_tree_contract(tree_field):
         assert "structured element capture" in result["error"]
 
 
-@pytest.mark.windows_only
+@pytest.mark.platforms("windows")
 def test_missing_windows_driver_refuses_without_fallback():
     result = asyncio.run(CuaHandler(r"C:\missing\cua-driver.exe")({
         "action": "list_apps", "session": "run"}))
     assert result["code"] == "cua_unavailable" and "absent" in result["error"]
 
 
-@pytest.mark.linux_only
+@pytest.mark.platforms("linux")
 def test_registry_node_dispatch_and_cli_fixture(tmp_path, monkeypatch, node):
     log = tmp_path / "calls.jsonl"
     binary = tmp_path / "driver"

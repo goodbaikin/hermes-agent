@@ -18,6 +18,7 @@ from typing import Any, Dict
 from tools.computer_use.schema import COMPUTER_USE_SCHEMA
 
 CUA_ACTIONS = {"capture", "click", "double_click", "right_click", "type", "key", "scroll", "list_apps", "list_windows", "end_session"}
+USAGE_ACTIONS = {"acquire", "release"}
 
 from tools.node_invoke import node_invoke
 
@@ -69,6 +70,7 @@ def computer_use(
     redact_regions: list = None,
     node_id: str = None,
     backend: str = "legacy",
+    wait_timeout_seconds: float = 86400,
     session_id: str | None = None,
     **kwargs,
 ) -> str:
@@ -79,6 +81,14 @@ def computer_use(
     """
     if backend not in {"legacy", "cua"}:
         return json.dumps({"success": False, "error": "Unsupported computer backend"})
+    from tools.node_desktop_usage import current_usage
+    usage = current_usage()
+    if action in USAGE_ACTIONS:
+        if not node_id or node_id == "local" or usage is None:
+            return json.dumps({"success": False, "code": "desktop_usage_scope_required"})
+        result = (usage.acquire(node_id, wait_timeout_seconds) if action == "acquire"
+                  else usage.release(node_id))
+        return json.dumps(result, ensure_ascii=False)
     if action not in (CUA_ACTIONS if backend == "cua" else VALID_ACTIONS):
         return json.dumps({"error": f"Unknown action: {action}"}, ensure_ascii=False)
 
@@ -95,6 +105,10 @@ def computer_use(
 
     # Remote execution via node
     if node_id:
+        if usage is not None and action != "end_session":
+            failure = usage.before_action(node_id)
+            if failure is not None:
+                return json.dumps(failure, ensure_ascii=False)
         if backend == "cua":
             if node_id == "local" or not session_id:
                 return json.dumps({"success": False, "code": "remote_session_required"})
@@ -135,7 +149,7 @@ try:
         toolset="node",
         schema={
             "name": "node_computer_use",
-            "description": "Remote desktop control. backend=legacy preserves screenshot/absolute-coordinate games (may move focus). Opt-in backend=cua requires the node's computer.cua command and running driver; capture exact pid/window_id, then use its element_token. Cua is background-only and returns action_result plus fresh capture; a delivered action is not proof of task success. No backend fallback.",
+            "description": "Remote desktop control. For verification, acquire waits internally for the node and starts turn-scoped automatic renewal; release ends it. Acquire before launching a game. No model polling is needed; interruption, timeout, or unknown state returns failure. Legacy coordinate actions may move focus; backend=cua is opt-in/background-only and requires a running driver. Capture exact pid/window_id before using an element_token; delivery is not proof of task success. No backend fallback.",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -145,9 +159,11 @@ try:
                     "element_token": {"type": "string", "description": "Opaque token from the latest Cua capture; never invent a token or use a bare index."},
                     "action": {
                         "type": "string",
-                        "enum": sorted(VALID_ACTIONS | CUA_ACTIONS),
+                        "enum": sorted(VALID_ACTIONS | CUA_ACTIONS | USAGE_ACTIONS),
                         "description": "Action to perform",
                     },
+                    "wait_timeout_seconds": {"type": "number", "minimum": 0, "maximum": 604800, "default": 86400,
+                                             "description": "Maximum internal acquire wait; no model calls while waiting. Seconds, at most seven days."},
                     "x": {"type": "integer", "description": "X coordinate (absolute screen pixels)"},
                     "y": {"type": "integer", "description": "Y coordinate (absolute screen pixels)"},
                     "x2": {"type": "integer", "description": "Drag destination X"},
