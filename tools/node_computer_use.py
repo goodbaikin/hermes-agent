@@ -30,21 +30,26 @@ def _stage_capture(payload, session_id):
     capture = payload.get("capture", payload)
     if not isinstance(capture, dict):
         return
-    encoded = capture.get("screenshot_png_b64")
+    encoded = capture.pop("screenshot_png_b64", None)
+    if encoded is None:
+        return
     if not isinstance(encoded, str) or len(encoded) > 7 * 1024 * 1024:
+        capture["screenshot_error"] = "Screenshot omitted: invalid encoding or image exceeds size limit"
         return
     try:
         data = base64.b64decode(encoded, validate=True)
     except ValueError:
+        capture["screenshot_error"] = "Screenshot omitted: invalid base64 encoding"
         return
     if len(data) > 5 * 1024 * 1024 or not data.startswith(b"\x89PNG\r\n\x1a\n"):
+        capture["screenshot_error"] = "Screenshot omitted: invalid PNG or image exceeds size limit"
         return
     folder = get_hermes_home() / "cache" / "node-media" / hashlib.sha256(session_id.encode()).hexdigest()[:24]
     folder.mkdir(parents=True, exist_ok=True)
     path = folder / f"{uuid.uuid4().hex}.png"
     path.write_bytes(data)
     capture["screenshot_path"] = str(path)
-    del capture["screenshot_png_b64"]  # Avoid putting base64 into model history.
+
 
 
 # Valid actions matching PR #20660 schema
