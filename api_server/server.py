@@ -255,6 +255,7 @@ class StandaloneAPIServer:
         # after deletion and hit sqlite FOREIGN KEY failures.
         self._active_session_tasks: Dict[str, asyncio.Task] = {}
         self._active_session_agents: Dict[str, Any] = {}
+        self._session_executions: dict[str, Any] = {}
 
 
     def _register_active_session_task(
@@ -1005,10 +1006,15 @@ class StandaloneAPIServer:
             create_agent=self._create_agent,
             cors_headers_for_origin=self._cors_headers_for_origin,
             subagent_event_callback=lambda *args, **kwargs: record_subagent_event(self, *args, **kwargs),
+            executions=self._session_executions,
             register_active_session_task=self._register_active_session_task,
             register_active_session_agent=self._register_active_session_agent,
             unregister_active_session=self._unregister_active_session,
         )
+
+    async def _handle_session_execution(self, request: "web.Request") -> "web.Response":
+        from api_server.handlers.session_execution import handle_session_execution
+        return await handle_session_execution(request, server=self)
 
     async def _handle_get_memory(self, request: "web.Request") -> "web.Response":
         """GET /api/memory -- read current memory state."""
@@ -1672,6 +1678,9 @@ class StandaloneAPIServer:
             self._app.router.add_post("/api/sessions/{session_id}/fork", self._handle_fork_session)
             self._app.router.add_post("/api/sessions/{session_id}/chat", self._handle_session_chat)
             self._app.router.add_post("/api/sessions/{session_id}/chat/stream", self._handle_session_chat_stream)
+            self._app.router.add_get("/api/sessions/{session_id}/run", self._handle_session_execution)
+            self._app.router.add_get("/api/sessions/{session_id}/run/events", self._handle_session_execution)
+            self._app.router.add_post("/api/sessions/{session_id}/run/stop", self._handle_session_execution)
             self._app.router.add_get("/api/memory", self._handle_get_memory)
             self._app.router.add_post("/api/memory", self._handle_add_memory)
             self._app.router.add_patch("/api/memory", self._handle_replace_memory)
