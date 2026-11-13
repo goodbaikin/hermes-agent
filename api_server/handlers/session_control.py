@@ -21,7 +21,7 @@ _CONTRACT_FIELDS = (
     "boundaries",
     "stop_when",
 )
-_ALLOWED_GOAL_FIELDS = frozenset({"title", "contract"})
+_ALLOWED_GOAL_FIELDS = frozenset({"title", "contract", "max_turns"})
 _ALLOWED_ACTIONS = frozenset({"pause", "resume", "clear"})
 _WORK_RECEIPT_PREFIX = "work_receipt:"
 
@@ -83,9 +83,14 @@ def _load_work_receipt(db: Any, session_id: str) -> Optional[dict[str, Any]]:
 
 
 def _goal_manager(session_id: str):
-    from hermes_cli.goals import GoalManager
+    from hermes_cli.config import load_config_readonly
+    from hermes_cli.goals import DEFAULT_MAX_TURNS, GoalManager
 
-    return GoalManager(session_id=session_id)
+    config = load_config_readonly() or {}
+    limit = (config.get("goals") or {}).get("max_turns", DEFAULT_MAX_TURNS)
+    if type(limit) is not int or limit < 1:
+        limit = DEFAULT_MAX_TURNS
+    return GoalManager(session_id=session_id, default_max_turns=limit)
 
 
 def _control_payload(session_id: str, manager: Any, session_db: Any) -> dict[str, Any]:
@@ -197,7 +202,10 @@ def _parse_contract(body: dict[str, Any]):
         boundaries=values["boundaries"],
         stop_when=values["stop_when"],
     )
-    return (title.strip(), contract), None
+    max_turns = body.get("max_turns")
+    if max_turns is not None and (type(max_turns) is not int or not 1 <= max_turns <= 100000):
+        return None, "max_turns must be an integer from 1 to 100000"
+    return (title.strip(), contract, max_turns), None
 
 
 async def handle_get_session_control(
@@ -258,12 +266,12 @@ async def handle_put_session_goal(
     if validation_error:
         return _json_error(validation_error, 400)
     assert parsed is not None
-    title, contract = parsed
+    title, contract, max_turns = parsed
 
     try:
         with _session_profile_scope(session):
             manager = _goal_manager(resolved_id)
-            manager.set(title, contract=contract)
+            manager.set(title, contract=contract, max_turns=max_turns)
             payload = _control_payload(resolved_id, manager, db)
         return web.json_response(payload)
     except (OSError, ValueError) as exc:
@@ -291,8 +299,6 @@ async def handle_session_goal_action(
     resolved_id, session = _resolve_session(db, requested_id)
     if session is None:
         return _json_error("Session not found", 404)
-    if _is_running(is_session_running, requested_id, resolved_id):
-        return _json_error("Session is actively running", 409)
 
     body, body_error = await _request_json_object(request)
     if body_error:
@@ -304,9 +310,17 @@ async def handle_session_goal_action(
     action = raw_action.strip().lower() if isinstance(raw_action, str) else ""
     if action not in _ALLOWED_ACTIONS:
         return _json_error("action must be pause, resume, or clear", 400)
+    if action == "resume" and _is_running(is_session_running, requested_id, resolved_id):
+        return _json_error("Session is actively running", 409)
 
     try:
-        with _session_profile_scope(session):
+        from api_server.handlers.session_goal_runner import _LOCK, _find_run
+        with _LOCK, _session_profile_scope(session):
+            run = _find_run(db, resolved_id)
+            if run is not None and action in {"pause", "clear"}:
+                run.stop_reason = "goal " + action
+                run.clear_requested = action == "clear"
+                run.stop.set()
             manager = _goal_manager(resolved_id)
             if action == "pause":
                 manager.pause()

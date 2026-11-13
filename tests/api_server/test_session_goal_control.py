@@ -204,7 +204,10 @@ async def test_goal_mutations_reject_running_sessions_and_gate_inputs(goal_contr
             json={"action": "pause"},
         )
         assert replacement.status == 409
-        assert action.status == 409
+        assert action.status == 200
+        assert (await action.json())["goal"]["status"] == "paused"
+        resumed = await client.post("/api/sessions/root/goal/action", headers=_AUTH, json={"action": "resume"})
+        assert resumed.status == 409
 
         adapter._active_session_tasks.clear()
         gate_input = await client.put(
@@ -226,5 +229,23 @@ async def test_goal_mutations_reject_running_sessions_and_gate_inputs(goal_contr
 
     persisted = goals.GoalState.from_json(profile_db.get_meta("goal:live-session"))
     assert persisted.goal == "Keep the original goal"
-    assert persisted.status == "active"
+    assert persisted.status == "paused"
     assert persisted.gates == []
+
+
+@pytest.mark.asyncio
+async def test_goal_budget_uses_profile_default_and_validates_overrides(goal_control_runtime):
+    _, app, _, default_home = goal_control_runtime
+    (default_home / "profiles/work/config.yaml").write_text("goals:\n  max_turns: 37\n", encoding="utf-8")
+    async with TestClient(TestServer(app)) as client:
+        response = await client.put("/api/sessions/root/goal", headers=_AUTH, json={"title": "profile budget"})
+        assert (await response.json())["goal"]["max_turns"] == 37
+        response = await client.put("/api/sessions/root/goal", headers=_AUTH,
+                                    json={"title": "explicit budget", "max_turns": 5})
+        assert (await response.json())["goal"]["max_turns"] == 5
+        for invalid in [True, 0, -1, 1.5, "5", 100001]:
+            response = await client.put("/api/sessions/root/goal", headers=_AUTH,
+                                        json={"title": "invalid", "max_turns": invalid})
+            assert response.status == 400
+        response = await client.get("/api/sessions/root/control", headers=_AUTH)
+        assert (await response.json())["goal"]["max_turns"] == 5
