@@ -267,4 +267,23 @@ async def handle_available_models(request: web.Request, *, check_auth, current_m
         current = _current_model_settings(config)
     provider = (request.query.get("provider") or current["provider"] or "openrouter").strip()
     data = await _get_cached_models(provider)
+    from agent.reasoning_effort import codex_supported_efforts
+    from hermes_cli.models import resolve_fast_mode_overrides
+
+    provider_config = (config.get("providers") or {}).get(provider) or {}
+    base_url = provider_config.get("base_url") or ""
+    if provider == current["provider"]:
+        base_url = current.get("base_url") or base_url
+    # Route/profile-specific capabilities must not mutate the shared provider cache.
+    data = {**data, "models": [
+        {
+            **model,
+            "supports_fast_mode": bool(resolve_fast_mode_overrides(
+                model["id"], provider=provider, base_url=base_url,
+            )),
+            **({"reasoning_efforts": list(codex_supported_efforts(model["id"]))}
+               if provider in {"openai", "openai-api", "openai-codex"} else {}),
+        }
+        for model in data["models"]
+    ]}
     return web.json_response(data)

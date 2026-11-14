@@ -2,6 +2,7 @@
 import asyncio
 import json
 import threading
+from pathlib import Path
 from types import MethodType, SimpleNamespace as NS
 from unittest.mock import MagicMock
 
@@ -16,6 +17,8 @@ from hermes_state import SessionDB
 @pytest.mark.asyncio
 @pytest.mark.parametrize("wire", ["codex_responses", "chat_completions"])
 async def test_session_sse_streams_generation_before_execution(wire, tmp_path, monkeypatch):
+    monkeypatch.setattr("pm.environments.activate_dependencies", lambda _: None)
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
     from agent.codex_runtime import run_codex_stream
     from agent.tool_executor import _ToolCallRef, _begin_tool_execution
     from gateway.run import GatewayRunner
