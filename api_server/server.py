@@ -550,6 +550,7 @@ class StandaloneAPIServer:
         runtime_kwargs: Dict[str, Any],
         profile: Optional[str],
         reasoning_config: Optional[Dict[str, Any]] = None,
+        service_tier: Optional[str] = None,
     ) -> tuple:
         """Build a non-secret signature for deciding whether a cached agent is reusable."""
         return (
@@ -566,6 +567,7 @@ class StandaloneAPIServer:
             tuple(runtime_kwargs.get("args") or []),
             profile or "",
             json.dumps(reasoning_config or {}, sort_keys=True),
+            service_tier,
         )
 
     @staticmethod
@@ -696,6 +698,7 @@ class StandaloneAPIServer:
 
         runtime_kwargs = _resolve_runtime_agent_kwargs()
         reasoning_config = GatewayRunner._load_reasoning_config()
+        service_tier = GatewayRunner._load_service_tier()
         model = runtime_kwargs.pop("model", None) or _resolve_gateway_model()
 
         try:
@@ -709,11 +712,22 @@ class StandaloneAPIServer:
             session_reasoning = session_model_config.get("reasoning_config")
             if isinstance(session_reasoning, dict):
                 reasoning_config = dict(session_reasoning)
+            if session_model_config.get("service_tier") is not None:
+                from agent.fast_mode import parse_exact_service_tier
+                service_tier = parse_exact_service_tier(session_model_config["service_tier"])
         except Exception as exc:
             logger.warning("Failed to resolve session model override for %s: %s", session_id, exc)
 
+        from agent.fast_mode import STATIC_TIERS
+        from hermes_cli.models import resolve_fast_mode_overrides
+        request_overrides = dict(runtime_kwargs.pop("request_overrides", None) or {})
+        if service_tier in STATIC_TIERS:
+            request_overrides.update(resolve_fast_mode_overrides(
+                model, provider=runtime_kwargs.get("provider"),
+                base_url=runtime_kwargs.get("base_url"), tier=service_tier,
+            ) or {})
         cache_signature = self._agent_cache_signature(
-            model, runtime_kwargs, profile, reasoning_config
+            model, runtime_kwargs, profile, reasoning_config, service_tier
         )
 
         # Return cached agent for this session if available and config matches.
@@ -762,6 +776,8 @@ class StandaloneAPIServer:
             session_db=db,
             fallback_model=fallback_model,
             reasoning_config=reasoning_config,
+            service_tier=service_tier,
+            request_overrides=request_overrides,
             profile=profile,
         )
         agent._api_server_cache_signature = cache_signature

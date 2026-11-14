@@ -159,6 +159,16 @@ def _resolve_session_model_config(body: Dict[str, Any], current_session: Optiona
         return None, None, None
 
     session_cfg = _preserve_session_model_config((current_session or {}).get("model_config"))
+    tier_requested = "service_tier" in body or "service_tier" in raw_cfg
+    if tier_requested:
+        raw_tier = body["service_tier"] if "service_tier" in body else raw_cfg["service_tier"]
+        if raw_tier is None:
+            session_cfg.pop("service_tier", None)
+        else:
+            from agent.fast_mode import parse_exact_service_tier
+            if not isinstance(raw_tier, str) or raw_tier.strip().lower() not in {"", "normal", "fast", "priority"}:
+                return None, None, "invalid service_tier"
+            session_cfg["service_tier"] = parse_exact_service_tier(raw_tier)
     reasoning_requested = "reasoning_config" in body or "reasoning_config" in raw_cfg
     raw_reasoning = (
         body.get("reasoning_config")
@@ -180,7 +190,7 @@ def _resolve_session_model_config(body: Dict[str, Any], current_session: Optiona
     )
     if reasoning_requested and reasoning_config is None:
         session_cfg.pop("reasoning_config", None)
-    if reasoning_requested and not route_requested:
+    if (reasoning_requested or tier_requested) and not route_requested:
         if reasoning_config is not None:
             session_cfg["reasoning_config"] = reasoning_config
         return (current_session or {}).get("model"), session_cfg or None, None
@@ -344,7 +354,7 @@ async def handle_create_session(request: web.Request, *, check_auth, ensure_sess
         model = str(body.get("model") or "").strip() or None
         model_config = None
         has_model_override = bool(model) or any(
-            key in body for key in ("model_config", "provider", "base_url", "api_mode", "reasoning_config")
+            key in body for key in ("model_config", "provider", "base_url", "api_mode", "reasoning_config", "service_tier")
         )
         if has_model_override:
             resolved_model, resolved_config, err = _resolve_session_model_config(body)
@@ -419,7 +429,7 @@ async def handle_update_session(request: web.Request, *, check_auth, ensure_sess
             ok = (db._execute_write(_do_profile) or 0) > 0
             if not ok:
                 return web.json_response({"error": "Session not found"}, status=404)
-        if any(key in body for key in ("model", "model_config", "provider", "base_url", "api_mode", "reasoning_config")):
+        if any(key in body for key in ("model", "model_config", "provider", "base_url", "api_mode", "reasoning_config", "service_tier")):
             current = db.get_session(resolved)
             if current is None:
                 return web.json_response({"error": "Session not found"}, status=404)
