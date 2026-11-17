@@ -1683,10 +1683,11 @@ class StandaloneAPIServer:
                 "/api/sessions/{session_id}/inspector",
                 self._handle_get_session_inspector,
             )
-            from api_server.handlers.usage_limits import handle_get_session_usage_limits
+            from api_server.handlers.usage_limits import handle_get_session_usage_limits, handle_get_usage_limits
             self._app.router.add_get(  # type: ignore[union-attr]
                 "/api/sessions/{session_id}/usage-limits", handle_get_session_usage_limits,
             )
+            self._app.router.add_get("/api/usage-limits", handle_get_usage_limits)  # type: ignore[union-attr]
             self._app.router.add_get("/api/sessions/{session_id}/control", self._handle_get_session_control)
             self._app.router.add_get("/api/sessions/{session_id}/subagents", self._handle_get_session_subagents)
             self._app.router.add_put("/api/sessions/{session_id}/goal", self._handle_put_session_goal)

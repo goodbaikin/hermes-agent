@@ -168,3 +168,24 @@ async def test_existing_runtime_resolvers(limits, monkeypatch, override):
     assert (await (await client.get(URL, headers=AUTH)).json())["available"] is True
     assert resolved == ([{"requested": "openai-codex", "explicit_base_url": "https://session.invalid",
                           "target_model": "session-model"}] if override else [{}])
+
+
+@pytest.mark.asyncio
+async def test_landing_route_uses_requested_profile_and_model(limits, monkeypatch):
+    server, client, work = limits
+    seen = []
+
+    def resolve(session):
+        assert get_hermes_home() == work
+        seen.append(json.loads(session["model_config"]))
+        return {"provider": "openai-codex", "base_url": "https://landing.invalid", "api_key": "landing-key"}
+
+    monkeypatch.setattr(server, "_resolve_session_model_override", resolve)
+    monkeypatch.setattr("agent.account_usage.fetch_account_usage",
+                        lambda provider, **kw: AccountUsageSnapshot(provider, "usage_api", NOW, details=("ok",)))
+    url = "/api/usage-limits?profile=work&provider=openai-codex&model=gpt-x"
+    assert (await client.get(url)).status == 401
+    assert (await client.get("/api/usage-limits?profile=../x", headers=AUTH)).status == 400
+    payload = await (await client.get(url, headers=AUTH)).json()
+    assert payload["available"] is True and "landing-key" not in json.dumps(payload)
+    assert seen == [{"model": "gpt-x", "provider": "openai-codex"}]
