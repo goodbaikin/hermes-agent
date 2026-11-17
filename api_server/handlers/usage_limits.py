@@ -89,3 +89,25 @@ async def handle_get_session_usage_limits(request):
         return web.json_response(payload)
     except Exception:
         return web.json_response({"error": "Usage limits unavailable"}, status=503)
+
+
+async def handle_get_usage_limits(request):
+    """Limits for a not-yet-created session: the landing page's profile and model choice."""
+    import json
+
+    from hermes_cli.profiles import get_profile_dir, normalize_profile_name
+
+    adapter = request.app["api_server_adapter"]
+    auth_error = adapter._check_auth(request)
+    if auth_error is not None:
+        return auth_error
+    query = request.query
+    profile = normalize_profile_name(query.get("profile") or "default")
+    try:
+        get_profile_dir(profile)
+    except ValueError:
+        return web.json_response({"error": "Invalid profile"}, status=400)
+    config = {key: query[key] for key in ("model", "provider", "base_url", "api_mode") if query.get(key)}
+    session = {"profile": profile, "model_config": json.dumps(config)}
+    payload = await asyncio.to_thread(_fetch_session_limits, adapter, session, None, None)
+    return web.json_response(payload)
