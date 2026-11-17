@@ -593,6 +593,30 @@ def _sends_all_turns(model: Any, params: dict[str, Any]) -> bool:
     )
 
 
+_GPT56_REASONING_MODES = frozenset({"standard", "pro"})
+_GPT56_REASONING_CONTEXTS = frozenset({"auto", "all_turns", "current_turn"})
+
+
+def _gpt56_public_reasoning_options(model: str, params: dict[str, Any]) -> dict[str, str]:
+    """``reasoning.mode``/``reasoning.context`` from ``agent.reasoning_mode``/``agent.reasoning_context``
+    (merged into reasoning_config by ``agent_init._apply_gpt56_response_options``). Documented for GPT-5.6 on
+    the public OpenAI API only, so the ChatGPT Codex backend and other hosts never receive them."""
+    config = params.get("reasoning_config")
+    hostname = str(params.get("base_url_hostname") or "").strip().lower()
+    public = _is_openai_api_origin(params.get("base_url")) or hostname == "api.openai.com" or (
+        not hostname and not params.get("base_url") and str(params.get("provider") or "").strip().lower() == "openai"
+    )
+    if (params.get("is_codex_backend") is True or not public or not isinstance(config, dict)
+            or "gpt-5.6" not in str(model or "").lower()):
+        return {}
+    mode = str(config.get("mode") or "").strip().lower()
+    context = str(config.get("context") or "").strip().lower()
+    return {
+        **({"mode": mode} if mode in _GPT56_REASONING_MODES else {}),
+        **({"context": context} if context in _GPT56_REASONING_CONTEXTS else {}),
+    }
+
+
 def _reasoning_fields(
     model: str, params: dict[str, Any], *, effort: Any, enabled: bool, replay_encrypted_reasoning: bool,
     is_xai_responses: bool, profile_reasoning: bool, all_turns: bool = False,
@@ -819,6 +843,8 @@ class ResponsesApiTransport(ProviderTransport):
             is_xai_responses=is_xai_responses, profile_reasoning=endpoint.profile_reasoning,
             all_turns=self._last_sent_all_turns,
         ))
+        if reasoning_enabled and isinstance(kwargs.get("reasoning"), dict):
+            kwargs["reasoning"].update(_gpt56_public_reasoning_options(model, params))
         # agent.text_verbosity -> top-level ``text.verbosity`` (#20203). Unset sends nothing;
         # xAI's /responses rejects unknown top-level fields, same as service_tier below.
         text_verbosity = params.get("text_verbosity")
