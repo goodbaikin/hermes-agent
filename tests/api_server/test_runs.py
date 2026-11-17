@@ -628,7 +628,11 @@ class TestStopRun:
         task_started = asyncio.Event()
         allow_task = asyncio.Event()
 
-        def _delayed_create_task(coro):
+        def _delayed_create_task(coro, **kwargs):
+            # Patching the module's asyncio patches asyncio itself: aiohttp's own tasks pass through.
+            if getattr(coro, "__qualname__", "").rsplit(".", 1)[-1] != "_run_and_close":
+                return original_create_task(coro, **kwargs)
+
             async def _delayed():
                 task_started.set()
                 await allow_task.wait()

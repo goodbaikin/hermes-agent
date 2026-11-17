@@ -1950,7 +1950,6 @@ class TestConfigIntegration:
         assert Platform.API_SERVER not in config.platforms
 
     def test_env_override_cors_origins(self, monkeypatch):
-        """Standalone CORS settings do not alter gateway platforms."""
         monkeypatch.setenv("API_SERVER_ENABLED", "true")
         monkeypatch.setenv("API_SERVER_KEY", "opensslrandhex32strongkey")
         monkeypatch.setenv(
@@ -1959,7 +1958,10 @@ class TestConfigIntegration:
         )
         from gateway.config import load_gateway_config
         config = load_gateway_config()
-        assert Platform.API_SERVER not in config.platforms
+        assert config.platforms[Platform.API_SERVER].extra.get("cors_origins") == [
+            "http://localhost:3000",
+            "http://127.0.0.1:3000",
+        ]
 
     def test_api_server_in_connected_platforms(self):
         config = GatewayConfig()

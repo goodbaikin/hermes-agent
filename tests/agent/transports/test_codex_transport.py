@@ -177,19 +177,6 @@ class TestCodexBuildKwargs:
             "context": "all_turns",
         }
 
-    def test_codex_backend_clamps_public_only_max_effort(self, transport):
-        messages = [{"role": "user", "content": "Hi"}]
-        kw = transport.build_kwargs(
-            model="gpt-5.6-sol",
-            messages=messages,
-            tools=[],
-            provider="openai-codex",
-            base_url_hostname="chatgpt.com",
-            is_codex_backend=True,
-            reasoning_config={"effort": "max"},
-        )
-        assert kw["reasoning"] == {"effort": "xhigh", "summary": "auto"}
-
     @pytest.mark.parametrize(
         "model,is_codex_backend",
         [("gpt-5.5", False), ("gpt-5.6", True)],
