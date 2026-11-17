@@ -56,8 +56,8 @@ def _run(monkeypatch, *, activity, finish_at=10000, cap=600, error=None, stop_at
     pool = SimpleNamespace(submit=lambda *_a: future, shutdown=lambda **_k: None)
     monkeypatch.setattr(daemon_pool, "DaemonThreadPoolExecutor", lambda **_k: pool)
     monkeypatch.setattr(cr.time, "monotonic", lambda: clock[0])
-    monkeypatch.setattr(dt, "_get_child_timeout", lambda: cap)
-    monkeypatch.setattr(dt, "_get_subagent_approval_callback", lambda: None)
+    monkeypatch.setattr(cr, "_get_child_timeout", lambda: cap)
+    monkeypatch.setattr(cr, "_get_subagent_approval_callback", lambda: None)
     monkeypatch.setattr(cr._ChildRun, "finish_failed", lambda *_a, **_k: None)
     run = cr._ChildRun(child, None, 0, "test", None, None, child_start=0)
     return run.await_child(), future, closed, clock
