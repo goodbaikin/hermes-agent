@@ -142,7 +142,7 @@ def test_safe_serialized_fallback(replay, case, monkeypatch):
                 return
             summary = c._generate_summary(selected)
     assert summary is not None and "Serialized fallback." in summary
-    assert len(calls) == 1 and len(calls[0]["messages"]) == 1
+    assert len(calls) == 1 and len(calls[0]["messages"]) >= 2
     assert messages == original
     if case not in {"truncated", "empty"}: assert not captured
-    if case in {"secret", "args"}: assert "secret-compaction-value" not in calls[0]["messages"][0]["content"]
+    if case in {"secret", "args"}: assert "secret-compaction-value" not in json.dumps(calls[0]["messages"])
