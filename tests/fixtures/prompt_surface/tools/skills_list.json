@@ -1,10 +1,20 @@
 {
-  "description": "List available skills (name + description). Use skill_view(name) to load full content.",
+  "description": "Search or list available skills (name + description). Use skill_view(name) to load full content.",
   "name": "skills_list",
   "parameters": {
     "properties": {
       "category": {
-        "description": "Optional category filter to narrow results",
+        "description": "Optional category path filter (includes nested categories)",
+        "type": "string"
+      },
+      "limit": {
+        "description": "Maximum results; defaults to 10 when query is used",
+        "maximum": 50,
+        "minimum": 1,
+        "type": "integer"
+      },
+      "query": {
+        "description": "Optional keywords matched against skill name, description, and category",
         "type": "string"
       }
     },
