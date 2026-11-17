@@ -63,7 +63,7 @@ class ResponseStore:
     if the on-disk path is unavailable.
     """
 
-    def __init__(self, max_size: int = MAX_STORED_RESPONSES, db_path: str = None):
+    def __init__(self, max_size: int = MAX_STORED_RESPONSES, db_path: str | None = None):
         self._max_size = max_size
         self._db_path = db_path
         if db_path is None:
@@ -120,7 +120,7 @@ class ResponseStore:
         finally:
             self._chmod_owner_only()
 
-    def get(self, response_id: str) -> Optional[Dict[str, Any]]:
+    def get(self, response_id: str) -> Optional[dict[str, Any]]:
         """Retrieve a stored response by ID (updates access time for LRU)."""
         row = self._conn.execute(
             "SELECT data FROM responses WHERE response_id = ?", (response_id,)
@@ -134,7 +134,7 @@ class ResponseStore:
         self._conn.commit()
         return json.loads(row[0])
 
-    def put(self, response_id: str, data: Dict[str, Any]) -> None:
+    def put(self, response_id: str, data: dict[str, Any]) -> None:
         """Store a response, evicting the oldest if at capacity."""
         self._conn.execute(
             "INSERT OR REPLACE INTO responses (response_id, data, accessed_at) VALUES (?, ?, ?)",
@@ -219,23 +219,23 @@ class StandaloneAPIServer:
         self._model_name: str = self._resolve_model_name(
             extra.get("model_name", os.getenv("API_SERVER_MODEL_NAME", "")),
         )
-        self._app: Optional["web.Application"] = None
-        self._runner: Optional["web.AppRunner"] = None
-        self._site: Optional["web.TCPSite"] = None
+        self._app: Optional[web.Application] = None
+        self._runner: Optional[web.AppRunner] = None
+        self._site: Optional[web.TCPSite] = None
         self._response_store = ResponseStore()
         # Active run streams: run_id -> asyncio.Queue of SSE event dicts
-        self._run_streams: Dict[str, "asyncio.Queue[Optional[Dict]]"] = {}
+        self._run_streams: dict[str, asyncio.Queue[Optional[dict]]] = {}
         # Creation timestamps for orphaned-run TTL sweep
-        self._run_streams_created: Dict[str, float] = {}
+        self._run_streams_created: dict[str, float] = {}
         # Runs with a connected SSE consumer; active subscribers keep transport alive.
         self._run_stream_subscribers: set[str] = set()
         # Pollable run statuses
-        self._run_statuses: Dict[str, Dict[str, Any]] = {}
+        self._run_statuses: dict[str, dict[str, Any]] = {}
         # Active agent instances for interrupt support
-        self._active_run_agents: Dict[str, Any] = {}
+        self._active_run_agents: dict[str, Any] = {}
         # Active asyncio tasks for cancellation
-        self._active_run_tasks: Dict[str, asyncio.Task] = {}
-        self._run_approval_sessions: Dict[str, str] = {}
+        self._active_run_tasks: dict[str, asyncio.Task] = {}
+        self._run_approval_sessions: dict[str, str] = {}
         self._stopping_run_ids: set[str] = set()
         self._max_concurrent_runs = self._MAX_CONCURRENT_RUNS
         # Background tasks (replaces BasePlatformAdapter._background_tasks)
@@ -247,14 +247,14 @@ class StandaloneAPIServer:
         # Session-scoped AIAgent cache — reuse agents across turns for the same
         # session to avoid rebuilding tool schemas, memory providers, and LLM
         # clients on every request (fixes unclosed aiohttp session leaks).
-        self._session_agent_cache: Dict[str, Any] = {}
+        self._session_agent_cache: dict[str, Any] = {}
         self._session_agent_cache_lock = asyncio.Lock()
         # Live session turns keyed by session_id. Used so DELETE /api/sessions/{id}
         # can interrupt an in-flight chat turn and wait for it to stop before the
         # backing DB row is removed; otherwise the agent may flush final messages
         # after deletion and hit sqlite FOREIGN KEY failures.
-        self._active_session_tasks: Dict[str, asyncio.Task] = {}
-        self._active_session_agents: Dict[str, Any] = {}
+        self._active_session_tasks: dict[str, asyncio.Task] = {}
+        self._active_session_agents: dict[str, Any] = {}
         self._session_executions: dict[str, Any] = {}
 
 
@@ -329,7 +329,7 @@ class StandaloneAPIServer:
 
         try:
             await asyncio.wait_for(asyncio.shield(task), timeout=wait_timeout)
-        except asyncio.TimeoutError:
+        except TimeoutError:
             return False
         except asyncio.CancelledError:
             pass
@@ -377,7 +377,7 @@ class StandaloneAPIServer:
             pass
         return "hermes-agent"
 
-    def _cors_headers_for_origin(self, origin: str) -> Optional[Dict[str, str]]:
+    def _cors_headers_for_origin(self, origin: str) -> Optional[dict[str, str]]:
         """Return CORS headers for an allowed browser origin."""
         if not origin or not self._cors_origins:
             return None
@@ -476,7 +476,7 @@ class StandaloneAPIServer:
         return self._memory_store
 
     @staticmethod
-    def _current_model_settings(config: Dict[str, Any]) -> Dict[str, Any]:
+    def _current_model_settings(config: dict[str, Any]) -> dict[str, Any]:
         """Extract model/provider/base_url/api_mode from config.yaml."""
         model_cfg = config.get("model")
         if isinstance(model_cfg, dict):
@@ -529,7 +529,7 @@ class StandaloneAPIServer:
 
     @staticmethod
     def _build_user_content(
-        text: str, attachments: Optional[List[Dict[str, Any]]] = None
+        text: str, attachments: Optional[list[dict[str, Any]]] = None
     ) -> tuple:
         """Build multimodal content from text + image attachments."""
         from api_server.utils import _build_user_content as _build
@@ -547,9 +547,9 @@ class StandaloneAPIServer:
     def _agent_cache_signature(
         self,
         model: str,
-        runtime_kwargs: Dict[str, Any],
+        runtime_kwargs: dict[str, Any],
         profile: Optional[str],
-        reasoning_config: Optional[Dict[str, Any]] = None,
+        reasoning_config: Optional[dict[str, Any]] = None,
         service_tier: Optional[str] = None,
     ) -> tuple:
         """Build a non-secret signature for deciding whether a cached agent is reusable."""
@@ -571,7 +571,7 @@ class StandaloneAPIServer:
         )
 
     @staticmethod
-    def _parse_session_model_config(raw: Any) -> Dict[str, Any]:
+    def _parse_session_model_config(raw: Any) -> dict[str, Any]:
         if isinstance(raw, dict):
             return dict(raw)
         if isinstance(raw, str) and raw.strip():
@@ -582,7 +582,7 @@ class StandaloneAPIServer:
                 return {}
         return {}
 
-    def _resolve_session_model_override(self, session: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    def _resolve_session_model_override(self, session: Optional[dict[str, Any]]) -> Optional[dict[str, Any]]:
         """Resolve a stored session model_config into AIAgent runtime kwargs.
 
         The DB stores only non-secret provider metadata. Credentials are resolved
@@ -1132,7 +1132,7 @@ class StandaloneAPIServer:
                 "api_server",
                 include_default_mcp_servers=False,
             )
-            data: List[Dict[str, Any]] = []
+            data: list[dict[str, Any]] = []
             for name, label, desc in _get_effective_configurable_toolsets():
                 try:
                     tools = sorted(set(resolve_toolset(name)))
@@ -1176,7 +1176,7 @@ class StandaloneAPIServer:
 
     async def _write_sse_chat_completion(
         self, request: "web.Request", completion_id: str, model: str,
-        created: int, stream_q, agent_task, agent_ref=None, session_id: str = None,
+        created: int, stream_q, agent_task, agent_ref=None, session_id: str | None = None,
     ) -> "web.StreamResponse":
         """Write real streaming SSE from agent's stream_delta_callback queue.
 
@@ -1269,7 +1269,7 @@ class StandaloneAPIServer:
             # Get usage from completed agent
             usage = {"input_tokens": 0, "output_tokens": 0, "total_tokens": 0}
             try:
-                result, agent_usage = await agent_task
+                _result, agent_usage = await agent_task
                 usage = agent_usage or usage
             except Exception:
                 pass
@@ -1379,7 +1379,7 @@ class StandaloneAPIServer:
     # ------------------------------------------------------------------
 
     @staticmethod
-    def _normalize_session_record(record: Dict[str, Any]) -> Dict[str, Any]:
+    def _normalize_session_record(record: dict[str, Any]) -> dict[str, Any]:
         from api_server.handlers.sessions import _normalize_session_record as _norm
         return _norm(record)
 
@@ -1388,7 +1388,7 @@ class StandaloneAPIServer:
     # ------------------------------------------------------------------
 
     @staticmethod
-    def _extract_output_items(result: Dict[str, Any]) -> List[Dict[str, Any]]:
+    def _extract_output_items(result: dict[str, Any]) -> list[dict[str, Any]]:
         """
         Build the full output item array from the agent's messages.
 
@@ -1397,7 +1397,7 @@ class StandaloneAPIServer:
         - ``function_call_output`` items for each tool-role message
         - a final ``message`` item with the assistant's text reply
         """
-        items: List[Dict[str, Any]] = []
+        items: list[dict[str, Any]] = []
         messages = result.get("messages", [])
 
         for msg in messages:
@@ -1442,7 +1442,7 @@ class StandaloneAPIServer:
     async def _run_agent(
         self,
         user_message: str,
-        conversation_history: List[Dict[str, str]],
+        conversation_history: list[dict[str, str]],
         ephemeral_system_prompt: Optional[str] = None,
         session_id: Optional[str] = None,
         gateway_session_key: Optional[str] = None,
@@ -1500,7 +1500,7 @@ class StandaloneAPIServer:
     _RUN_STREAM_TTL = 300  # seconds before orphaned runs are swept
     _RUN_STATUS_TTL = 3600  # seconds to retain terminal run status for polling
 
-    def _set_run_status(self, run_id: str, status: str, **fields: Any) -> Dict[str, Any]:
+    def _set_run_status(self, run_id: str, status: str, **fields: Any) -> dict[str, Any]:
         """Update pollable run status without exposing private agent objects."""
         now = time.time()
         current = self._run_statuses.get(run_id, {})
@@ -1531,7 +1531,7 @@ class StandaloneAPIServer:
 
     def _make_run_event_callback(self, run_id: str, loop: "asyncio.AbstractEventLoop"):
         """Return a tool_progress_callback that pushes structured events to the run's SSE queue."""
-        def _push(event: Dict[str, Any]) -> None:
+        def _push(event: dict[str, Any]) -> None:
             self._set_run_status(
                 run_id,
                 self._run_statuses.get(run_id, {}).get("status", "running"),
@@ -1545,7 +1545,7 @@ class StandaloneAPIServer:
             except Exception:
                 pass
 
-        def _callback(event_type: str, tool_name: str = None, preview: str = None, args=None, **kwargs):
+        def _callback(event_type: str, tool_name: str | None = None, preview: str | None = None, args=None, **kwargs):
             ts = time.time()
             if event_type == "tool.started":
                 _push({
@@ -1801,14 +1801,14 @@ class StandaloneAPIServer:
         chat_id: str,
         content: str,
         reply_to: Optional[str] = None,
-        metadata: Optional[Dict[str, Any]] = None,
+        metadata: Optional[dict[str, Any]] = None,
     ) -> SendResult:
         """
         Not used -- HTTP request/response cycle handles delivery directly.
         """
         return SendResult(success=False, error="API server uses HTTP request/response, not send()")
 
-    async def get_chat_info(self, chat_id: str) -> Dict[str, Any]:
+    async def get_chat_info(self, chat_id: str) -> dict[str, Any]:
         """Return basic info about the API server."""
         return {
             "name": "API Server",
