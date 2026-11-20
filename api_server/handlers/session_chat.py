@@ -7,7 +7,7 @@ import re
 import time
 import uuid
 from contextlib import contextmanager
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Optional
 
 from aiohttp import web
 
@@ -19,7 +19,7 @@ logger = logging.getLogger(__name__)
 CHAT_COMPLETIONS_SSE_KEEPALIVE_SECONDS = 15
 
 
-def _effective_session_model(session: Dict[str, Any], body: Optional[Dict[str, Any]] = None) -> str:
+def _effective_session_model(session: dict[str, Any], body: Optional[dict[str, Any]] = None) -> str:
     body = body or {}
     cfg = session.get("model_config") if isinstance(session, dict) else None
     if isinstance(cfg, str) and cfg.strip():
@@ -56,7 +56,7 @@ def _agent_session_id(agent: Any, fallback: str) -> str:
 
 
 @contextmanager
-def _session_runtime_context(session: Dict[str, Any], session_id: str):
+def _session_runtime_context(session: dict[str, Any], session_id: str):
     from gateway.run import _profile_runtime_scope
     from gateway.session_context import clear_session_vars, set_session_vars
     from hermes_cli.profiles import get_profile_dir
@@ -282,14 +282,14 @@ async def handle_session_chat_stream(
     loop = asyncio.get_running_loop()
     stream_q: asyncio.Queue = asyncio.Queue()
 
-    def _encode_sse(event_name: str, payload: Dict[str, Any]) -> bytes:
-        return f"event: {event_name}\ndata: {json.dumps(payload, ensure_ascii=False)}\n\n".encode("utf-8")
+    def _encode_sse(event_name: str, payload: dict[str, Any]) -> bytes:
+        return f"event: {event_name}\ndata: {json.dumps(payload, ensure_ascii=False)}\n\n".encode()
 
-    def _queue_event(event_name: str, payload: Dict[str, Any]) -> None:
+    def _queue_event(event_name: str, payload: dict[str, Any]) -> None:
         loop.call_soon_threadsafe(stream_q.put_nowait, _encode_sse(event_name, payload))
 
-    def _tool_map(messages: List[Dict[str, Any]]) -> Dict[str, Dict[str, Any]]:
-        mapping: Dict[str, Dict[str, Any]] = {}
+    def _tool_map(messages: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
+        mapping: dict[str, dict[str, Any]] = {}
         for item in messages:
             if item.get("role") != "assistant":
                 continue
@@ -574,7 +574,7 @@ async def handle_session_chat_stream(
                             stream_q.get(),
                             timeout=max(0.001, CHAT_COMPLETIONS_SSE_KEEPALIVE_SECONDS - (time.monotonic() - last_activity)),
                         )
-                    except asyncio.TimeoutError:
+                    except TimeoutError:
                         # Send periodic keepalive to prevent client/proxy
                         # timeouts during agent init and long LLM API calls.
                         if time.monotonic() - last_activity >= CHAT_COMPLETIONS_SSE_KEEPALIVE_SECONDS:

@@ -151,7 +151,7 @@ class TestGetDefinitions:
         def optional_backend_missing():
             return False
 
-        setattr(optional_backend_missing, "_quiet_when_unavailable", True)
+        optional_backend_missing._quiet_when_unavailable = True
 
         reg.register(
             name="optional",
