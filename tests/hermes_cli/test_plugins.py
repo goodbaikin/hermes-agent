@@ -1526,6 +1526,43 @@ class TestForceReloadSymmetry:
 
         assert len(starts) == 2
 
+    def test_parallel_short_post_tool_callbacks_are_not_dropped(self, monkeypatch, caplog):
+        monkeypatch.setattr("hermes_cli.plugins._resolve_hook_callback_timeout", lambda: 1.0)
+        entered = threading.Event()
+        release = threading.Event()
+        seen = []
+
+        def record(*, tool_name):
+            entered.set()
+            assert release.wait(0.8)
+            seen.append(tool_name)
+
+        mgr = PluginManager()
+        mgr._hooks["post_tool_call"] = [record]
+        results = []
+        second_started = threading.Event()
+
+        def invoke(name):
+            if name == "second":
+                second_started.set()
+            results.append(mgr.invoke_hook("post_tool_call", tool_name=name))
+
+        first = threading.Thread(target=invoke, args=("first",))
+        second = threading.Thread(target=invoke, args=("second",))
+        with caplog.at_level("WARNING", logger="hermes_cli.plugins"):
+            first.start()
+            assert entered.wait(0.5)
+            second.start()
+            assert second_started.wait(0.5)
+            second.join(0.05)  # old single-flight code would skip immediately
+            release.set()
+            first.join(2)
+            second.join(2)
+        assert not first.is_alive() and not second.is_alive()
+        assert sorted(seen) == ["first", "second"]
+        assert results == [[], []]
+        assert "skipped" not in caplog.text
+
     def test_pre_tool_call_timeout_fail_closed(self, monkeypatch):
         """Timed-out pre_tool_call must return a block directive, not allow."""
         import time

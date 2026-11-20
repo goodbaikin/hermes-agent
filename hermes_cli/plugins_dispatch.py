@@ -355,38 +355,42 @@ class PluginDispatchMixin:
         (worker abandoned, never joined), or the worker could not be started. Exceptions
         propagate."""
         callback_name = getattr(cb, "__name__", repr(cb))
-        # Suppression is a fact about the CALLBACK — a hung one must keep its back-off —
-        # so that key stays coarse. The gate must instead tell CONCURRENT CALLS apart.
+        # Suppression belongs to the callback; identified concurrent calls have separate gates.
         suppression_key = (hook_name, id(cb))
-        gate_key = (*suppression_key, _hook_call_identity(kwargs, hook_name))
-        token = object()
-        with self._hook_timeout_lock:
-            suppressed_until = self._hook_timeout_suppressed_until.get(suppression_key)
-            if (gate_key in self._hook_running_callbacks
-                    or (suppressed_until is not None and suppressed_until > time.monotonic())):
-                logger.warning(
-                    "Hook '%s' callback %s skipped after previous "
-                    "timeout or while still running", hook_name, callback_name)
+        call_identity = _hook_call_identity(kwargs, hook_name)
+        gate_key = (*suppression_key, call_identity)
+        deadline = time.monotonic() + timeout
+        done = threading.Event()
+        token = done
+        while True:
+            with self._hook_timeout_lock:
+                suppressed_until = self._hook_timeout_suppressed_until.get(suppression_key)
+                if suppressed_until is not None and suppressed_until > time.monotonic():
+                    logger.warning("Hook '%s' callback %s skipped after previous timeout", hook_name, callback_name)
+                    return _HOOK_SKIPPED
+                running = self._hook_running_callbacks.get(gate_key)
+                if running is not None and call_identity is not None:
+                    logger.warning("Hook '%s' callback %s skipped while still running", hook_name, callback_name)
+                    return _HOOK_SKIPPED
+                # Expired suppression may allow replacement workers, but never an unbounded leak.
+                abandoned = self._hook_abandoned.get(suppression_key)
+                if abandoned and len(abandoned) >= _HOOK_MAX_ABANDONED_WORKERS:
+                    logger.warning(
+                        "Hook '%s' callback %s (%s) skipped: %d abandoned worker(s) still running — "
+                        "the plugin is hung; fix or disable it (retried when a worker finishes)",
+                        hook_name, callback_name, getattr(cb, "__module__", "unknown plugin"), len(abandoned))
+                    return _HOOK_SKIPPED
+                if running is None:
+                    self._hook_timeout_suppressed_until.pop(suppression_key, None)
+                    self._hook_running_callbacks[gate_key] = token
+                    break
+            # Legacy payloads have no identity: queue healthy callbacks instead of dropping records.
+            # Identified duplicates still dedupe above; distinct identities run independently.
+            if not running.wait(timeout=max(0, deadline - time.monotonic())):
+                logger.warning("Hook '%s' callback %s skipped while still running", hook_name, callback_name)
                 return _HOOK_SKIPPED
-            # Workers abandoned on timeout still hold threads. Once the suppression window has
-            # passed, a fresh call id may start a new worker (a hung guard must not fail every
-            # later tool call closed until restart, #105223), but only up to a small cap per
-            # callback — expiring the bookkeeping while the hung worker lives must not leak a
-            # thread per call (#98382). At the cap the callback keeps being skipped (fail-closed
-            # for pre_tool_call) until one of its workers finishes and releases its slot.
-            abandoned = self._hook_abandoned.get(suppression_key)
-            if abandoned and len(abandoned) >= _HOOK_MAX_ABANDONED_WORKERS:
-                logger.warning(
-                    "Hook '%s' callback %s (%s) skipped: %d abandoned worker(s) still running — "
-                    "the plugin is hung; fix or disable it (retried when a worker finishes)",
-                    hook_name, callback_name, getattr(cb, "__module__", "unknown plugin"), len(abandoned))
-                return _HOOK_SKIPPED
-            if suppressed_until is not None:
-                self._hook_timeout_suppressed_until.pop(suppression_key, None)
-            self._hook_running_callbacks[gate_key] = token
 
         context = contextvars.copy_context()
-        done = threading.Event()
         outcome: dict[str, Any] = {}
         failure: dict[str, BaseException] = {}
 
@@ -418,7 +422,7 @@ class PluginDispatchMixin:
                 "Hook '%s' callback %s worker failed to start: %s — skipping",
                 hook_name, callback_name, exc)
             return _HOOK_SKIPPED
-        if not done.wait(timeout=timeout):  # do not join — that would reintroduce the hang
+        if not done.wait(timeout=max(0, deadline - time.monotonic())):  # do not join a hung worker
             with self._hook_timeout_lock:
                 # See #6622.
                 self._hook_timeout_suppressed_until[suppression_key] = (
