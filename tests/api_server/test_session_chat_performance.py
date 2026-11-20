@@ -38,7 +38,9 @@ async def test_replay_and_stream_delivery_use_one_worker(mode, tmp_path, monkeyp
 
     monkeypatch.setattr(loop, "run_in_executor", executor)
     monkeypatch.setattr(db, "get_messages_as_conversation", history)
-    monkeypatch.setattr("agent.title_generator.auto_title_session", lambda **kw: None)
+    # Exercise the real title persistence contract, not a **kwargs stub that
+    # hides obsolete arguments forwarded by the HTTP handler.
+    monkeypatch.setattr("agent.title_generator.generate_title", lambda *a, **kw: "Generated session title")
 
     def create_agent(**kwargs):
         def run(content, conversation_history, **kw):
@@ -74,6 +76,9 @@ async def test_replay_and_stream_delivery_use_one_worker(mode, tmp_path, monkeyp
         assert history_threads and all(t != loop_thread for t in history_threads)
         assert histories == [expected_history]
         assert len(executor_calls) == 1
+        if mode == "stream":
+            assert db.get_session_title("perf") == "Generated session title"
+            assert db.get_session_title_source("perf") == "llm"
         if mode == "chat":
             assert json.loads(text)["final_response"] == "ok"
         else:

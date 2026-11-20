@@ -652,12 +652,11 @@ async def handle_session_chat_stream(
                 except Exception:
                     logger.debug("Failed to backfill tool.completed SSE events", exc_info=True)
 
-                # Auto-generate session title after first exchange (synchronous — HTTP request/response)
+                # Auto-generate the session title from the opening user message.
                 try:
                     from agent.title_generator import auto_title_session
                     conversation_history = (history or []) + (result.get("messages") or [])
                     user_msg = ""
-                    assistant_response = result.get("final_response") or ""
                     for m in conversation_history:
                         if m.get("role") == "user" and not user_msg:
                             user_msg = m.get("content", "")
@@ -669,7 +668,6 @@ async def handle_session_chat_stream(
                         session_db=db,
                         session_id=actual_session_id,
                         user_message=user_msg,
-                        assistant_response=assistant_response,
                     )
                 except Exception:
                     logger.debug("Auto-title failed for session %s", actual_session_id, exc_info=True)
