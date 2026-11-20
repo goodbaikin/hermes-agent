@@ -2,6 +2,8 @@ import json
 from typing import Any, Dict
 from aiohttp import web
 
+from agent.fast_mode import parse_exact_service_tier, parse_service_tier
+from hermes_constants import parse_reasoning_effort
 from hermes_cli.config import load_config, save_config
 
 
@@ -25,6 +27,45 @@ def _current_model_settings(config: Dict[str, Any]) -> Dict[str, Any]:
     return {"model": "", "provider": "", "api_mode": "", "base_url": ""}
 
 
+def _current_agent_settings(config: dict[str, Any]) -> dict[str, str]:
+    """Global defaults only; per-model/session reasoning overrides remain separate."""
+    agent_cfg = config.get("agent") or {}
+    reasoning = parse_reasoning_effort(agent_cfg.get("reasoning_effort"))
+    return {
+        "reasoning_effort": (
+            (reasoning.get("effort", "") if reasoning.get("enabled") else "none")
+            if reasoning is not None else ""
+        ),
+        "service_tier": parse_service_tier(agent_cfg.get("service_tier")) or "",
+    }
+
+
+def _agent_settings_updates(config: dict[str, Any], body: dict[str, Any]) -> dict[str, str]:
+    updates = {}
+    if "reasoning_effort" in body:
+        effort = body["reasoning_effort"]
+        if not isinstance(effort, str) or (effort.strip() and parse_reasoning_effort(effort) is None):
+            raise ValueError("Invalid reasoning_effort")
+        updates["reasoning_effort"] = _current_agent_settings(
+            {"agent": {"reasoning_effort": effort}}
+        )["reasoning_effort"]
+    if "service_tier" in body:
+        if not isinstance(body["service_tier"], str):
+            raise ValueError("Invalid service_tier")
+        tier = parse_exact_service_tier(body["service_tier"])
+        if tier:
+            from hermes_cli.models import resolve_fast_mode_overrides
+            current = _current_model_settings(config)
+            provider_cfg = (config.get("providers") or {}).get(current["provider"]) or {}
+            if not resolve_fast_mode_overrides(
+                current["model"], provider=current["provider"],
+                base_url=current["base_url"] or provider_cfg.get("base_url") or "", tier=tier,
+            ):
+                raise ValueError("Service tier is not supported by this model/provider route")
+        updates["service_tier"] = tier
+    return updates
+
+
 async def handle_get_config(request: web.Request, *, check_auth) -> web.Response:
     """GET /api/config -- fetch the current config."""
     auth_err = check_auth(request)
@@ -37,12 +78,13 @@ async def handle_get_config(request: web.Request, *, check_auth) -> web.Response
         "provider": current["provider"],
         "api_mode": current["api_mode"],
         "base_url": current["base_url"],
+        **_current_agent_settings(config),
         "config": config,
     })
 
 
 async def handle_update_config(request: web.Request, *, check_auth) -> web.Response:
-    """PATCH /api/config -- update model/provider/base_url settings."""
+    """PATCH /api/config -- update global model and agent defaults."""
     auth_err = check_auth(request)
     if auth_err:
         return auth_err
@@ -50,6 +92,8 @@ async def handle_update_config(request: web.Request, *, check_auth) -> web.Respo
         body = await request.json()
     except (json.JSONDecodeError, Exception):
         return web.json_response({"error": "Invalid JSON in request body"}, status=400)
+    if not isinstance(body, dict):
+        return web.json_response({"error": "Request body must be an object"}, status=400)
 
     config = load_config()
     model_cfg = config.get("model")
@@ -69,6 +113,12 @@ async def handle_update_config(request: web.Request, *, check_auth) -> web.Respo
 
     config["model"] = updated_model_cfg
     try:
+        agent_updates = _agent_settings_updates(config, body)
+    except ValueError as e:
+        return web.json_response({"error": str(e)}, status=400)
+    if agent_updates:
+        config["agent"] = {**(config.get("agent") or {}), **agent_updates}
+    try:
         save_config(config)
     except Exception as e:
         return web.json_response({"error": str(e)}, status=500)
@@ -82,6 +132,7 @@ async def handle_update_config(request: web.Request, *, check_auth) -> web.Respo
         "model": current["model"],
         "provider": current["provider"],
         "base_url": current["base_url"],
+        **_current_agent_settings(config),
     })
 
 
