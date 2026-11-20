@@ -534,7 +534,7 @@ def _check_fn_cached(fn: Callable) -> bool:
         # tool_search catalog, so the model's "no such tool" is accurate and nothing points at
         # the probe. That regression is a WARNING once per probe per process (#112649). A core
         # tool whose probe never succeeded (browser, image_gen, HA unconfigured on a stock home)
-        # is the expected state and keeps the INFO verdict.
+        # is the expected state and keeps the INFO verdict for non-deferrable core tools.
         if core_dropped and cache_key in _check_fn_ever_good and cache_key not in _check_fn_core_drop_warned:
             _check_fn_core_drop_warned.add(cache_key)
             logger.warning(
@@ -543,8 +543,9 @@ def _check_fn_cached(fn: Callable) -> bool:
                 _fn_label(fn), outcome, ", ".join(core_dropped), exc_info=exc_info)
         else:
             # A probe that never answers is a bug in the probe, not a missing backend: WARNING.
-            log = (logger.warning if exc_info or timed_out else logger.debug
-                   if getattr(fn, "_quiet_when_unavailable", False) else logger.info)
+            # Optional-tool unavailability is diagnostic; retain the core-tool visibility contract.
+            log = (logger.warning if exc_info or timed_out else logger.info
+                   if core_dropped and not getattr(fn, "_quiet_when_unavailable", False) else logger.debug)
             log(
                 "check_fn %s %s; dependent tools will be unavailable this turn", _fn_label(fn), outcome,
                 exc_info=exc_info)

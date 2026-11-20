@@ -167,6 +167,27 @@ class TestGetDefinitions:
         assert "dependent tools will be unavailable" not in caplog.text
 
 
+    def test_unavailable_is_diagnostic_but_crashed_probe_warns(self, caplog):
+        invalidate_check_fn_cache()
+        reg = ToolRegistry()
+
+        def unavailable():
+            return False
+
+        def broken():
+            raise RuntimeError("probe failed")
+
+        for name, check_fn in (("unavailable", unavailable), ("broken", broken)):
+            reg.register(name=name, toolset=name, schema=_make_schema(name),
+                         handler=_dummy_handler, check_fn=check_fn)
+        with caplog.at_level("DEBUG", logger="tools.registry"):
+            assert reg.get_definitions({"unavailable", "broken"}) == []
+        assert any("unavailable returned False" in r.message and r.levelname == "DEBUG"
+                   for r in caplog.records)
+        assert any("broken raised" in r.message and r.levelname == "WARNING"
+                   for r in caplog.records)
+
+
 class TestUnknownToolDispatch:
     def test_returns_error_json(self):
         reg = ToolRegistry()
