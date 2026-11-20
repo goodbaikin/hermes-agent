@@ -619,15 +619,15 @@ def _is_codex_gpt54_or_gpt55(model: Optional[str], provider: Optional[str] = Non
     """True for gpt-5.4/5.5/5.6, gpt-6 Sol/Terra/Luna, gpt-6 Astra (and the Daybreak Sol alias) on the Codex OAuth route only.
 
     Other routes expose a larger window for the same slug and keep the user's threshold.
-    Prefix-matched so ``-pro`` and dated snapshots track every 272K-capped family; ``-900k``
-    picker variants are excluded. Astra is substring-matched (any slug containing ``astra``
-    without ``900k``). Name kept for the ``compression.codex_gpt55_autoraise`` key.
+    Prefix-matched so ``-pro`` and dated snapshots track every family. Verified 900K
+    bases and their legacy aliases are excluded. Name kept for the
+    ``compression.codex_gpt55_autoraise`` key.
     """
     bare = _codex_route_bare_model(model, provider)
     if bare is None:
         return False
-    from agent.model_metadata import is_codex_context_variant
-    if is_codex_context_variant(bare):
+    from agent.model_metadata import is_codex_900k_base, is_codex_context_variant
+    if is_codex_context_variant(bare) or is_codex_900k_base(bare):
         return False
     if "astra" in bare:
         return "900k" not in bare

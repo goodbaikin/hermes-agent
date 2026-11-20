@@ -66,25 +66,15 @@ class TestGpt56PricingRoute:
 
 
 class TestGpt56CodexCompaction:
-    """Codex OAuth caps the whole gpt-5.6 family at 272K, same as 5.4/5.5, so
-    the compaction auto-raise (0.85) must fire for every 5.6 variant on the
-    openai-codex route and NOT on the direct-API/OpenRouter routes."""
+    """Only unverified 272K slugs get the compaction auto-raise on Codex."""
 
-    def test_autoraise_applies_to_all_56_on_codex(self):
+    def test_verified_base_ids_keep_configured_threshold(self):
         from agent.auxiliary_client import _compression_threshold_for_model
 
-        for slug in (
-            "gpt-5.6-sol",
-            "gpt-5.6-sol-pro",
-            "gpt-5.6-terra",
-            "gpt-5.6-terra-pro",
-            "gpt-5.6-luna",
-            "gpt-5.6-luna-pro",
-        ):
-            assert (
-                _compression_threshold_for_model(slug, provider="openai-codex")
-                == 0.85
-            ), slug
+        for slug in ("gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna"):
+            assert _compression_threshold_for_model(slug, provider="openai-codex") is None
+        for slug in ("gpt-5.6-sol-pro", "gpt-5.6-terra-pro", "gpt-5.6-luna-pro"):
+            assert _compression_threshold_for_model(slug, provider="openai-codex") == 0.85
 
     def test_no_autoraise_on_direct_api_route(self):
         from agent.auxiliary_client import _compression_threshold_for_model
@@ -102,11 +92,12 @@ class TestGpt56CodexCompaction:
             is None
         )
 
-    def test_astra_autoraise_on_codex_unless_900k(self):
-        """Astra is 272K-capped on Codex OAuth like 5.6; the -900k opt-in variants are not."""
+    def test_astra_autoraise_only_for_unverified_descendants(self):
+        """The verified Astra base uses 900K; unverified descendants retain the guard."""
         from agent.auxiliary_client import _compression_threshold_for_model
 
-        for slug in ("gpt-6-astra", "openai/gpt-6-astra-pro", "gpt-6-astra-2026-09-01"):
+        assert _compression_threshold_for_model("gpt-6-astra", provider="openai-codex") is None
+        for slug in ("openai/gpt-6-astra-pro", "gpt-6-astra-2026-09-01"):
             assert _compression_threshold_for_model(slug, provider="openai-codex") == 0.85, slug
             assert _compression_threshold_for_model(slug, provider="openrouter") is None, slug
         assert _compression_threshold_for_model("gpt-6-astra-900k", provider="openai-codex") is None

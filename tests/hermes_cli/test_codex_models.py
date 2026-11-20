@@ -47,21 +47,28 @@ def test_codex_catalog_never_offers_chatgpt_rejected_pro_slugs(monkeypatch, tmp_
 
 
 
-def test_picker_synthesizes_900k_variants_for_verified_slugs():
-    """Every live-verified large-context slug gets an explicit ``-900k``
-    picker variant directly after its base entry; slugs that genuinely
-    enforce 272K (gpt-5.5, gpt-5.4-mini) never get one. Base slugs stay
-    in the list as the cheaper 272K default."""
-    model_ids = get_codex_model_ids()  # offline curated path
-
+def test_picker_keeps_only_real_model_ids():
+    """The ordinary Codex IDs carry the verified window; no synthetic alternatives."""
+    model_ids = get_codex_model_ids()
     for base in ("gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna", "gpt-5.4"):
         assert base in model_ids
-        assert f"{base}-900k" in model_ids
-        assert model_ids.index(f"{base}-900k") == model_ids.index(base) + 1
+        assert f"{base}-900k" not in model_ids
 
+    from hermes_cli.codex_models import _finalize_codex_models
+    assert _finalize_codex_models(["gpt-5.6-sol", "gpt-5.6-sol-900k"]).count("gpt-5.6-sol") == 1
+    assert "gpt-5.6-sol-900k" not in _finalize_codex_models(["gpt-5.6-sol-900k"])
     assert "gpt-5.5-900k" not in model_ids
     assert "gpt-5.4-mini-900k" not in model_ids
     assert "gpt-5.3-codex-900k" not in model_ids
+
+
+def test_cached_codex_picker_hides_legacy_aliases(monkeypatch, tmp_path):
+    from hermes_cli import models
+
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path))
+    monkeypatch.setattr(models, "_credential_fingerprint", lambda _: "test-account")
+    models._store_cache_entry("openai-codex", models._cache_entry("test-account", ["gpt-5.6-sol", "gpt-5.6-sol-900k"]))
+    assert models.cached_provider_model_ids("openai-codex") == ["gpt-5.6-sol"]
 
 
 def test_picker_never_synthesizes_900k_for_pro_or_unknown_slugs():
@@ -164,7 +171,8 @@ def test_astra_requires_live_codex_account_discovery(monkeypatch, tmp_path):
         lambda _token, **_kw: codex_models._finalize_codex_models(["gpt-6-astra"]),
     )
     entitled = get_codex_model_ids(access_token="entitled-token")
-    assert entitled[entitled.index("gpt-6-astra") + 1] == "gpt-6-astra-900k"
+    assert "gpt-6-astra" in entitled
+    assert "gpt-6-astra-900k" not in entitled
 
 
 

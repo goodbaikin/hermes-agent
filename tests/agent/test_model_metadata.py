@@ -587,9 +587,8 @@ class TestCodexOAuthContextLength:
 
 
     @pytest.mark.parametrize("slug", ["gpt-5.6-sol"])
-    def test_base_slug_keeps_advertised_272k(self, slug):
-        """Base slugs (no ``-900k`` suffix) keep the advertised 272K — the
-        cheaper default limit. The verified-above bump is opt-in only."""
+    def test_base_slug_uses_verified_900k(self, slug):
+        """Ordinary verified Codex IDs use the 900K window."""
         from agent.model_metadata import get_model_context_length
 
         fake_response = MagicMock()
@@ -608,7 +607,7 @@ class TestCodexOAuthContextLength:
                 api_key=_codex_jwt("fake-token"),
                 provider="openai-codex",
             )
-        assert ctx == 272_000
+        assert ctx == 900_000
 
     def test_non_272k_advertisement_is_trusted_verbatim(self):
         """Any advertised value other than the known-stale 272,000 — higher or
@@ -660,9 +659,8 @@ class TestCodexOAuthContextLength:
             )
         assert ctx == expected
 
-    def test_base_slug_keeps_advertised_ctx_even_with_catalog_max(self):
-        """The catalogue max never leaks into the base slug: extended context is
-        opt-in via the ``-900k`` alias only (#105443)."""
+    def test_verified_base_slug_respects_catalog_max(self):
+        """Verified base IDs use the large window without exceeding the catalog cap."""
         from agent.model_metadata import get_model_context_length
 
         fake_response = MagicMock()
@@ -679,7 +677,7 @@ class TestCodexOAuthContextLength:
                 api_key=_codex_jwt("fake-token"),
                 provider="openai-codex",
             )
-        assert ctx == 272_000
+        assert ctx == 872_000
 
     def test_failed_refresh_past_ttl_keeps_the_observed_catalog_cap(self):
         """A refresh that fails after the context TTL must not lift a cap the same token and
@@ -714,7 +712,7 @@ class TestCodexOAuthContextLength:
              patch("agent.model_metadata.model_metadata_http.get", side_effect=down), \
              patch("agent.model_metadata.get_cached_context_length", return_value=None), \
              patch("agent.model_metadata.save_context_length"):
-            assert mm.get_model_context_length(model="gpt-5.6-sol", **route) == 272_000
+            assert mm.get_model_context_length(model="gpt-5.6-sol", **route) == 900_000
             per_probe = len(calls)
             mm.get_model_context_length(model="gpt-5.6-sol", **route)
             mm.get_model_context_length(model="gpt-5.6-sol-900k", **route)
@@ -765,9 +763,8 @@ class TestCodexOAuthContextLength:
         assert ctx == 900_000
 
     @pytest.mark.parametrize("slug", ["gpt-5.6-sol"])
-    def test_fallback_table_base_slug_stays_272k(self, slug):
-        """Fallback-table resolution for BASE slugs stays at the advertised
-        272K — the opt-in rule applies on the offline path too."""
+    def test_fallback_table_base_slug_uses_verified_window(self, slug):
+        """Offline fallback also resolves ordinary verified IDs to 900K."""
         from agent.model_metadata import get_model_context_length
 
         fake_response = MagicMock()
@@ -782,7 +779,7 @@ class TestCodexOAuthContextLength:
                 api_key=_codex_jwt("expired-token"),
                 provider="openai-codex",
             )
-        assert ctx == 272_000
+        assert ctx == 900_000
 
     # Table-driven eligibility contract (#92797 review): one predicate
     # (is_codex_900k_base) drives picker synthesis, context resolution,
@@ -1250,12 +1247,12 @@ class TestGetModelContextLength:
                 "gpt-6-astra", base_url="http://127.0.0.1:8317/v1", api_key="proxy-key",
                 provider=provider, custom_providers=custom_providers,
             )
-        assert ctx == mm._CODEX_OAUTH_CONTEXT_FALLBACK["gpt-6-astra"]
+        assert ctx == 900_000
 
     def test_codex_proxy_route_caps_an_opted_in_variant_by_its_own_catalog_max(self):
         """On a custom codex_responses route the -900k bump is capped by the gateway's own Codex-shaped
         max_context_window, asked once with the route's key at the route's URL; its context_window is not
-        trusted, the base slug keeps the Codex table value, and a gateway without a Codex catalog is not
+        trusted, verified base slugs share the capped window, and a gateway without a Codex catalog is not
         re-probed on every resolution."""
         from agent import model_metadata as mm
 
@@ -1269,7 +1266,7 @@ class TestGetModelContextLength:
              patch.object(mm, "get_cached_context_length", return_value=None), patch.object(mm, "save_context_length"):
             with patch("agent.model_metadata.model_metadata_http.get", return_value=codex_shaped) as get:
                 assert get_model_context_length("gpt-6-sol-900k", **route) == 600_000
-                assert get_model_context_length("gpt-6-sol", **route) == mm._CODEX_OAUTH_CONTEXT_FALLBACK["gpt-6-sol"]
+                assert get_model_context_length("gpt-6-sol", **route) == 600_000
                 assert get.call_args_list and all(c.args[0].startswith("http://127.0.0.1:8317/v1/") for c in get.call_args_list)
             mm._codex_oauth_context_cache.clear()
             mm._codex_oauth_max_context_cache.clear()
