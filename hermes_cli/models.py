@@ -2005,6 +2005,14 @@ def cached_provider_model_ids(
     normalized = _normalized_cache_slug(provider)
     if not normalized:
         return []
+    # Old disk entries may still include Hermes-only large-context aliases.
+    def visible(models: list[str]) -> list[str]:
+        rows = _chat_catalog_rows(list(models))
+        if normalized != "openai-codex":
+            return rows
+        from agent.model_metadata import is_codex_context_variant
+        return [model for model in rows if not is_codex_context_variant(model)]
+
     is_ollama = normalized == "ollama"
 
     cache = _load_provider_models_cache()
@@ -2017,7 +2025,7 @@ def cached_provider_model_ids(
         if tier is not None:
             if tier == "stale":
                 _spawn_swr_refresh(normalized)
-            return _chat_catalog_rows(list(entry["models"]))
+            return visible(list(entry["models"]))
 
     if non_blocking and not force_refresh:
         # Read path: never touch the network in the caller's thread. A same-credentials row past the
@@ -2025,7 +2033,7 @@ def cached_provider_model_ids(
         # warms the next open; a cold row returns [] and the caller falls back to its curated list.
         _spawn_swr_refresh(normalized)
         if _cache_entry_valid(entry, fp, allow_empty=is_ollama):
-            return _chat_catalog_rows([
+            return visible([
                 model for model in entry["models"]
                 if not _model_requires_account_discovery(normalized, model)])
         return []
@@ -2035,9 +2043,9 @@ def cached_provider_model_ids(
         fresh = _live_result_entry(fp, live, entry, now)
         if fresh is None:
             # The live fetch degraded to the curated list; the account's real catalog is on disk.
-            return _chat_catalog_rows([model for model in entry["models"] if not _model_requires_account_discovery(normalized, model)])
+            return visible([model for model in entry["models"] if not _model_requires_account_discovery(normalized, model)])
         _store_cache_entry(normalized, fresh)
-        return _chat_catalog_rows(list(live))
+        return visible(list(live))
 
     if is_ollama:
         if _ollama_native_probe_reachable():
@@ -2054,7 +2062,7 @@ def cached_provider_model_ids(
     # models, which only a successful discovery may advertise (the entry itself is untouched, so the
     # next successful fetch restores them).
     if _cache_entry_valid(entry, fp):
-        return _chat_catalog_rows([model for model in entry["models"] if not _model_requires_account_discovery(normalized, model)])
+        return visible([model for model in entry["models"] if not _model_requires_account_discovery(normalized, model)])
     return []
 
 

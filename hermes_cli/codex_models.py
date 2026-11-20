@@ -71,30 +71,11 @@ def _add_forward_compat_models(model_ids: list[str]) -> list[str]:
     return ordered
 
 
-def _add_context_variants(model_ids: list[str]) -> list[str]:
-    """Insert ``<slug>-900k`` large-context picker variants after eligible base slugs.
-
-    Base slugs keep the cheaper advertised 272K limit; the variant opts into the large window.
-    The suffix is Hermes-side only — stripped before the id hits the wire (agent/transports/codex.py,
-    agent/auxiliary_client.py).
-    """
-    from agent.model_metadata import CODEX_CONTEXT_VARIANT_SUFFIX, has_codex_context_variant
-
-    out: list[str] = []
-    present = set(model_ids)
-    for model_id in model_ids:
-        out.append(model_id)
-        variant = model_id + CODEX_CONTEXT_VARIANT_SUFFIX
-        if variant in present or variant in out:
-            continue
-        if has_codex_context_variant(model_id):
-            out.append(variant)
-    return out
-
-
 def _finalize_codex_models(model_ids: list[str]) -> list[str]:
-    """Forward-compat synthesis + large-context variant synthesis."""
-    return _add_context_variants(_add_forward_compat_models(model_ids))
+    """Keep the picker on real Codex IDs, including when old caches contain aliases."""
+    from agent.model_metadata import is_codex_context_variant
+
+    return [model for model in _add_forward_compat_models(model_ids) if not is_codex_context_variant(model)]
 
 
 def _drop_undiscovered_astra(model_ids: list[str]) -> list[str]:
