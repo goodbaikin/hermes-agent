@@ -1,5 +1,5 @@
 import json
-from typing import Any, Dict
+from typing import Any
 from aiohttp import web
 
 from agent.fast_mode import parse_exact_service_tier, parse_service_tier
@@ -7,7 +7,7 @@ from hermes_constants import parse_reasoning_effort
 from hermes_cli.config import load_config, save_config
 
 
-def _current_model_settings(config: Dict[str, Any]) -> Dict[str, Any]:
+def _current_model_settings(config: dict[str, Any]) -> dict[str, Any]:
     """Extract model/provider/base_url/api_mode from config.yaml."""
     model_cfg = config.get("model")
     if isinstance(model_cfg, dict):
@@ -189,7 +189,7 @@ async def _get_cached_models(provider: str) -> dict[str, Any]:
     return result
 
 
-def invalidate_models_cache(provider: str = None):
+def invalidate_models_cache(provider: str | None = None):
     """Invalidate models cache (called when provider/model config changes)."""
     global _models_cache, _models_cache_at, _providers_cache, _providers_cache_at
     if provider:

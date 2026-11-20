@@ -8,7 +8,7 @@ import re
 from pathlib import Path
 
 from agent.redact import redact_sensitive_text
-from typing import Any, Dict, List, Optional
+from typing import Any, Optional
 
 try:
     from aiohttp import web
@@ -86,7 +86,7 @@ def _openai_error(
     err_type: str = "invalid_request_error",
     param: Optional[str] = None,
     code: Optional[str] = None,
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """OpenAI-style error envelope."""
     return {
         "error": {
@@ -110,7 +110,7 @@ def _normalize_chat_content(
         return content[:MAX_NORMALIZED_TEXT_LENGTH] if len(content) > MAX_NORMALIZED_TEXT_LENGTH else content
 
     if isinstance(content, list):
-        parts: List[str] = []
+        parts: list[str] = []
         items = content[:MAX_CONTENT_LIST_SIZE] if len(content) > MAX_CONTENT_LIST_SIZE else content
         total_len = 0
         for item in items:
@@ -156,7 +156,7 @@ def _normalize_multimodal_content(content: Any) -> Any:
         return _normalize_chat_content(content)
 
     items = content[:MAX_CONTENT_LIST_SIZE] if len(content) > MAX_CONTENT_LIST_SIZE else content
-    normalized_parts: List[Dict[str, Any]] = []
+    normalized_parts: list[dict[str, Any]] = []
     text_accum_len = 0
 
     for part in items:
@@ -207,7 +207,7 @@ def _normalize_multimodal_content(content: Any) -> Any:
                 raise ValueError(
                     "invalid_image_url:Image inputs must use http(s) URLs or data:image/... URLs."
                 )
-            image_part: Dict[str, Any] = {"type": "image_url", "image_url": {"url": url_value}}
+            image_part: dict[str, Any] = {"type": "image_url", "image_url": {"url": url_value}}
             if detail is not None:
                 if not isinstance(detail, str) or not detail.strip():
                     raise ValueError("invalid_content_part:Image detail must be a non-empty string when provided.")
@@ -262,7 +262,7 @@ def _multimodal_validation_error(exc: ValueError, *, param: str) -> "web.Respons
     )
 
 
-def _coerce_model(body: Dict[str, Any], model_name: str) -> str:
+def _coerce_model(body: dict[str, Any], model_name: str) -> str:
     """Coerce the model field from the request body."""
     requested = body.get("model")
     if isinstance(requested, str) and requested.strip():
@@ -280,7 +280,7 @@ def _derive_chat_session_id(
     return f"api-{digest}"
 
 
-def _make_request_fingerprint(body: Dict[str, Any], keys: List[str]) -> str:
+def _make_request_fingerprint(body: dict[str, Any], keys: list[str]) -> str:
     """Stable hash for idempotency cache lookup."""
     subset = {k: body.get(k) for k in keys}
     return hashlib.sha256(json.dumps(subset, sort_keys=True, default=str).encode()).hexdigest()
@@ -314,7 +314,7 @@ def _save_webui_image(mime: str, encoded: str) -> Optional[Path]:
 
 
 def _build_user_content(
-    text: str, attachments: Optional[List[Dict[str, Any]]] = None
+    text: str, attachments: Optional[list[dict[str, Any]]] = None
 ) -> tuple:
     """Build multimodal content from text + image attachments.
 
@@ -324,7 +324,7 @@ def _build_user_content(
     if not attachments:
         return text, text
 
-    image_parts: List[Dict[str, Any]] = []
+    image_parts: list[dict[str, Any]] = []
     hints: list[str] = []
     for att in attachments:
         if not isinstance(att, dict):
@@ -364,7 +364,7 @@ def _build_user_content(
     # Same hint format as gateway API images: the session DB keeps only text.
     if hints:
         text = (text + "\n\n" if text.strip() else "") + "\n".join(hints)
-    content_parts: List[Dict[str, Any]] = []
+    content_parts: list[dict[str, Any]] = []
     if text.strip():
         content_parts.append({"type": "text", "text": text})
     content_parts.extend(image_parts)
