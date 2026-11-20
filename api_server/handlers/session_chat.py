@@ -57,21 +57,29 @@ def _agent_session_id(agent: Any, fallback: str) -> str:
 
 @contextmanager
 def _session_runtime_context(session: Dict[str, Any], session_id: str):
+    from gateway.run import _profile_runtime_scope
     from gateway.session_context import clear_session_vars, set_session_vars
+    from hermes_cli.profiles import get_profile_dir
+    from hermes_constants import get_hermes_home
     from tools.terminal_tool import register_task_env_overrides
 
+    profile = session.get("profile") or session.get("profile_name")
+    home = get_profile_dir(profile) if profile else get_hermes_home()
     cwd = str(session.get("cwd") or "")
     tokens = set_session_vars(
         platform="api_server",
         session_id=session_id,
-        profile=str(session.get("profile") or ""),
+        profile=str(profile or ""),
         cwd=cwd,
         async_delivery=False,
     )
     try:
-        if cwd:
-            register_task_env_overrides(session_id, {"cwd": cwd})
-        yield
+        # Keep credentials bound through run_conversation and its provider workers,
+        # not only while constructing the agent.
+        with _profile_runtime_scope(home):
+            if cwd:
+                register_task_env_overrides(session_id, {"cwd": cwd})
+            yield
     finally:
         clear_session_vars(tokens)
 
