@@ -853,6 +853,18 @@ class StandaloneAPIServer:
             ensure_session_db=self._ensure_session_db,
         )
 
+    async def _handle_get_webui_image(self, request: "web.Request") -> "web.StreamResponse":
+        """GET /api/images/{name} -- serve an image kept from a chat attachment."""
+        from api_server.utils import WEBUI_IMAGE_NAME_RE, webui_image_dir
+        auth_err = self._check_auth(request)
+        if auth_err:
+            return auth_err
+        name = request.match_info["name"]
+        path = webui_image_dir() / name
+        if not WEBUI_IMAGE_NAME_RE.fullmatch(name) or not path.is_file():
+            return web.json_response({"error": "not_found"}, status=404)
+        return web.FileResponse(path, headers={"Cache-Control": "private, max-age=31536000, immutable"})
+
     async def _handle_get_session_messages(self, request: "web.Request") -> "web.Response":
         """GET /api/sessions/{session_id}/messages -- fetch session messages."""
         from api_server.handlers.sessions import handle_get_session_messages
@@ -1679,6 +1691,7 @@ class StandaloneAPIServer:
             self._app.router.add_get("/api/sessions/search", self._handle_search_sessions)
             self._app.router.add_get("/api/sessions/{session_id}", self._handle_get_session)
             self._app.router.add_get("/api/sessions/{session_id}/messages", self._handle_get_session_messages)
+            self._app.router.add_get("/api/images/{name}", self._handle_get_webui_image)
             self._app.router.add_get(  # type: ignore[union-attr]
                 "/api/sessions/{session_id}/inspector",
                 self._handle_get_session_inspector,

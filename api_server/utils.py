@@ -1,7 +1,11 @@
+import base64
 import hashlib
 import ipaddress
 import json
 import logging
+import os
+import re
+from pathlib import Path
 
 from agent.redact import redact_sensitive_text
 from typing import Any, Dict, List, Optional
@@ -282,6 +286,33 @@ def _make_request_fingerprint(body: Dict[str, Any], keys: List[str]) -> str:
     return hashlib.sha256(json.dumps(subset, sort_keys=True, default=str).encode()).hexdigest()
 
 
+_WEBUI_IMAGE_EXT = {"image/png": ".png", "image/jpeg": ".jpg", "image/gif": ".gif", "image/webp": ".webp"}
+WEBUI_IMAGE_NAME_RE = re.compile(r"[0-9a-f]{32}\.(?:png|jpg|gif|webp)")
+
+
+def webui_image_dir() -> Path:
+    from hermes_constants import get_default_hermes_root
+    return get_default_hermes_root() / "cache" / "webui-images"
+
+
+def _save_webui_image(mime: str, encoded: str) -> Optional[Path]:
+    """Keep an attached image so the stored transcript can show it again."""
+    ext = _WEBUI_IMAGE_EXT.get(mime.lower())
+    if not ext:
+        return None
+    try:
+        data = base64.b64decode(encoded, validate=True)
+    except ValueError:
+        return None
+    path = webui_image_dir() / (hashlib.sha256(data).hexdigest()[:32] + ext)
+    if not path.exists():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        temporary = path.with_name(f"{path.name}.{os.getpid()}.tmp")
+        temporary.write_bytes(data)
+        os.replace(temporary, path)
+    return path
+
+
 def _build_user_content(
     text: str, attachments: Optional[List[Dict[str, Any]]] = None
 ) -> tuple:
@@ -294,6 +325,7 @@ def _build_user_content(
         return text, text
 
     image_parts: List[Dict[str, Any]] = []
+    hints: list[str] = []
     for att in attachments:
         if not isinstance(att, dict):
             continue
@@ -322,10 +354,16 @@ def _build_user_content(
             "type": "image_url",
             "image_url": {"url": f"data:{mime};base64,{content}"},
         })
+        saved = _save_webui_image(mime, content)
+        if saved is not None:
+            hints.append(f"[Image attached at: {saved}]")
 
     if not image_parts:
         return text, text
 
+    # Same hint format as gateway API images: the session DB keeps only text.
+    if hints:
+        text = (text + "\n\n" if text.strip() else "") + "\n".join(hints)
     content_parts: List[Dict[str, Any]] = []
     if text.strip():
         content_parts.append({"type": "text", "text": text})
