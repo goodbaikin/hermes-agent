@@ -11,6 +11,46 @@ from agent.turn_retry_state import TurnRetryState
 logger = logging.getLogger(__name__)
 
 
+def maybe_redeem_codex_reset(agent: Any, reason: Any) -> bool:
+    """Use at most one banked reset per turn, on the account that got the quota error."""
+    if (
+        reason != "usage_limit_reached"
+        or getattr(agent, "_codex_auto_redeem_reset", False) is not True
+        or getattr(agent, "_codex_auto_reset_attempted", False)
+        or getattr(agent, "_interrupt_requested", False)
+        or agent.provider != "openai-codex"
+        or agent.api_mode != "codex_responses"
+    ):
+        return False
+    from agent.codex_headers import CODEX_AUX_BASE_URL
+
+    base_url = str(agent.base_url or "").rstrip("/")
+    api_key = str(agent.api_key or "").strip()
+    if base_url != CODEX_AUX_BASE_URL or not api_key:
+        return False
+    agent._codex_auto_reset_attempted = True
+
+    from agent.account_usage import redeem_codex_reset_credit
+    from hermes_cli.active_sessions import _FileLock
+    from hermes_constants import get_default_hermes_root, get_hermes_home
+
+    # Serialize the usage check and redemption across local profiles/processes. A parallel turn
+    # that can't take the lock takes the normal quota path instead of spending a second credit.
+    lock_path = get_default_hermes_root(home=get_hermes_home()) / "runtime" / "codex-reset.lock"
+    try:
+        with _FileLock(lock_path, timeout=0):
+            result = redeem_codex_reset_credit(base_url=base_url, api_key=api_key, refresh_on_unauthorized=False)
+    except (OSError, RuntimeError):
+        logger.debug("Codex automatic reset did not acquire the redemption lock", exc_info=True)
+        return False
+    if not result.redeemed:
+        logger.debug("Codex automatic reset skipped: %s", result.status)
+        return False
+    logger.info("Redeemed one banked Codex reset; retrying the request")
+    agent._emit_diagnostic_status("🔄 Used one banked Codex reset — retrying the request…")
+    return True
+
+
 def _is_codex_token_expired(agent: Any, api_error: Exception) -> bool:
     """401 ``token_expired`` from the Codex backend (#88510). It rejects a stale replayed
     ``encrypted_content`` blob with this auth signature, so a persisted session loops on "sign

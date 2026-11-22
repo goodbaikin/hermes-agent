@@ -143,6 +143,17 @@ def handle_api_error(
         reason=classified.reason.value,
     )
 
+    if status_code == 429:
+        from agent.turn_recovery_codex import maybe_redeem_codex_reset
+
+        body = getattr(api_error, "body", None)
+        payload = body.get("error", body) if isinstance(body, dict) else None
+        reason = error_context.get("reason") if isinstance(error_context, dict) else None
+        if isinstance(payload, dict) and payload.get("type") == "usage_limit_reached":
+            reason = "usage_limit_reached"
+        if maybe_redeem_codex_reset(agent, reason):
+            return _verdict("continue")
+
     _recovered, recovered_with_pool = recover_after_classification(
         agent, api_error, classified, _retry, status_code=status_code, error_context=error_context,
         messages=messages, api_messages=api_messages,

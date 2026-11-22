@@ -446,6 +446,7 @@ def _codex_reset_outcome(body: dict, available: int) -> CodexResetRedeemResult:
 
 def redeem_codex_reset_credit(
     *, base_url: Optional[str] = None, api_key: Optional[str] = None, force: bool = False,
+    refresh_on_unauthorized: bool = True,
 ) -> CodexResetRedeemResult:
     """Redeem one banked Codex rate-limit reset credit (`/usage reset`), mirroring the Codex CLI picker: GET usage →
     guard (a reset restores the WHOLE 5h + weekly allowance, and the backend's own ``nothing_to_reset`` guard is
@@ -478,7 +479,7 @@ def redeem_codex_reset_credit(
                     body = consume_resp.json() or {}
                 break
             except httpx.HTTPStatusError as exc:
-                if exc.response.status_code != 401 or attempt > 0:
+                if not refresh_on_unauthorized or exc.response.status_code != 401 or attempt > 0:
                     raise
                 try:
                     token, resolved_base_url, account_id = _resolve_codex_usage_credentials(
