@@ -251,7 +251,7 @@ def retry_invalid_response(
     from agent.conversation_loop import _arm_fallback_restart
     from agent.retry_utils import jittered_backoff
     from agent.turn_recovery import describe_invalid_response, interruptible_backoff_sleep
-    from agent.turn_recovery_codex import classify_codex_soft_failure
+    from agent.turn_recovery_codex import classify_codex_soft_failure, maybe_redeem_codex_reset
 
     def _verdict(action: str, result: Optional[dict[str, Any]] = None) -> InvalidResponseVerdict:
         return InvalidResponseVerdict(
@@ -271,11 +271,11 @@ def retry_invalid_response(
     # Retry status is buffered and only surfaced if every retry+fallback exhausts.
     thinking_spinner = stop_thinking_spinner(agent, thinking_spinner)
 
-    # Codex reports quota exhaustion as HTTP 200 ``status=failed`` — the SDK never raises, so the
-    # exception path's credential-pool rotation never sees it. Same-provider recovery for the
-    # pool-recoverable reasons FIRST (a healthy sibling account beats burning cross-provider
-    # fallback); content-policy and other failures keep the fallback/retry path (#24159).
+    # Codex also reports quota exhaustion as HTTP 200 ``status=failed``. Try an opted-in
+    # account reset, then the same-provider pool, before cross-provider fallback (#24159).
     _soft, _soft_ctx = classify_codex_soft_failure(agent, response)
+    if _soft is not None and maybe_redeem_codex_reset(agent, _soft_ctx.get("reason")):
+        return _verdict("continue")
     if _soft is not None and (_soft.reason in (FailoverReason.rate_limit, FailoverReason.billing) or _soft.is_auth):
         _recovered, _retry.has_retried_429 = agent._recover_with_credential_pool(
             status_code=None, has_retried_429=_retry.has_retried_429, classified_reason=_soft.reason,

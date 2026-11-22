@@ -1359,6 +1359,67 @@ def test_codex_final_preflight_bounds_middleware_cache_key(monkeypatch):
     assert len(captured["prompt_cache_key"]) <= 64
 
 
+@pytest.mark.parametrize(("failure", "setting", "used", "banked", "expected_methods"), [
+    ("quota", "true", 100, 2, ["GET", "POST"]),
+    ("soft", "true", 100, 1, ["GET", "POST"]),
+    ("throttle", "true", 100, 1, []),
+    ("quota", "false", 100, 1, []),
+    ("quota", "true", 99, 1, ["GET"]),
+    ("quota", "true", 100, 0, ["GET"]),
+])
+def test_codex_automatic_reset(tmp_path, monkeypatch, failure, setting, used, banked, expected_methods):
+    import httpx
+    import openai
+    from agent import account_usage
+
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path))
+    (tmp_path / "config.yaml").write_text(f"agent:\n  codex_auto_redeem_reset: {setting}\n")
+    agent = _build_agent(monkeypatch)
+    methods = []
+    api_calls = []
+
+    def quota_backend(request):
+        methods.append(request.method)
+        assert request.url.host == "chatgpt.com"
+        assert request.headers["authorization"] == "Bearer codex-token"
+        if request.method == "GET":
+            assert request.url.path == "/backend-api/wham/usage"
+            return httpx.Response(200, json={
+                "rate_limit": {"primary_window": {"used_percent": used}},
+                "rate_limit_reset_credits": {"available_count": banked},
+            })
+        assert request.url.path == "/backend-api/wham/rate-limit-reset-credits/consume"
+        return httpx.Response(200, json={"code": "reset", "windows_reset": 1})
+
+    monkeypatch.setattr(account_usage, "httpx", SimpleNamespace(
+        Client=lambda **kwargs: httpx.Client(transport=httpx.MockTransport(quota_backend), **kwargs),
+        HTTPStatusError=httpx.HTTPStatusError,
+    ))
+    monkeypatch.setattr("hermes_cli.auth.clear_codex_pool_quota_cooldowns", lambda: None)
+    monkeypatch.setattr("agent.turn_api_error.compute_error_backoff", lambda *a, **kw: 0)
+
+    def inference(request):
+        api_calls.append(request)
+        if len(api_calls) > (2 if failure == "quota" and "POST" in expected_methods else 1):
+            return _codex_message_response("OK")
+        if failure == "soft":
+            return SimpleNamespace(status="failed", output=[], output_text="", error={"code": "usage_limit_reached"})
+        # Some upstream errors carry both a generic code and a specific quota type.
+        kind = "rate_limit_exceeded" if failure == "throttle" else "usage_limit_reached"
+        body = {"error": {"type": kind, "code": "rate_limit_exceeded", "message": "Rate limited"}}
+        response = httpx.Response(429, request=httpx.Request("POST", agent.base_url + "/responses"), json=body)
+        raise openai.RateLimitError("Rate limited", response=response, body=body)
+
+    monkeypatch.setattr(agent, "_interruptible_api_call", inference)
+    result = agent.run_conversation("Say OK")
+
+    assert methods == expected_methods
+    if "POST" in expected_methods:
+        assert result["completed"] and result["final_response"] == "OK"
+        assert len(api_calls) == (3 if failure == "quota" else 2)
+        assert api_calls[0] == api_calls[1]
+
+
 def test_run_conversation_codex_empty_output_with_output_text(monkeypatch):
     """Regression: empty response.output + valid output_text should succeed,
     not trigger retry/fallback. The validation stage must defer to

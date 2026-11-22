@@ -251,7 +251,9 @@ The bar adapts to terminal width — full layout at ≥ 76 columns, compact at 5
 
 Use `/usage` for a detailed breakdown including per-category costs (input vs output tokens).
 
-On the `openai-codex` provider, `/usage` also shows any banked usage-limit resets on your ChatGPT account ("You have N resets banked - use /usage reset to activate"). `/usage reset` redeems one banked reset, fully restoring your 5-hour and weekly limits. Hermes refuses to redeem while your limits aren't exhausted (a banked reset restores the full allowance, so spending it early wastes it) — pass `/usage reset --force` to redeem anyway.
+On the `openai-codex` provider, `/usage` also shows any banked usage-limit resets on your ChatGPT account ("You have N resets banked - use /usage reset to activate"). `/usage reset` redeems one banked reset, restoring the covered limits. Hermes refuses to redeem while your limits aren't exhausted — pass `/usage reset --force` to redeem anyway.
+
+To opt in to automatic redemption on the official Codex OAuth route, run `hermes config set agent.codex_auto_redeem_reset true` for the profile you want to enable. When Codex reports that the account's usage limit has been reached, Hermes verifies that a covered window is fully used and that a banked reset is available. It redeems at most one reset per turn and retries the request on the same route. This is off by default; generic throttling never triggers it, and it does not purchase resets.
 
 ### Session Resume Display
 
