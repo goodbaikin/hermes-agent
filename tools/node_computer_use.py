@@ -16,6 +16,7 @@ import uuid
 from typing import Any, Dict
 
 from tools.computer_use.schema import COMPUTER_USE_SCHEMA
+from tools.registry import registry
 
 CUA_ACTIONS = {"capture", "click", "double_click", "right_click", "type", "key", "scroll", "list_apps", "list_windows", "end_session"}
 USAGE_ACTIONS = {"acquire", "release"}
@@ -145,55 +146,50 @@ def computer_use(
     }, ensure_ascii=False)
 
 
-# Tool registration
-try:
-    from tools.registry import registry
-
-    registry.register(
-        name="node_computer_use",
-        toolset="node",
-        schema={
-            "name": "node_computer_use",
-            "description": "Remote desktop control. For verification, acquire waits internally for the node and starts turn-scoped automatic renewal; release ends it. Acquire before launching a game. No model polling is needed; interruption, timeout, or unknown state returns failure. Legacy coordinate actions may move focus; backend=cua is opt-in/background-only and requires a running driver. Capture exact pid/window_id before using an element_token; delivery is not proof of task success. No backend fallback.",
-            "parameters": {
-                "type": "object",
-                "properties": {
-                    **{k: COMPUTER_USE_SCHEMA["parameters"]["properties"][k]
-                       for k in ("pid", "window_id", "mode", "coordinate", "delivery_mode", "capture_after")},
-                    "backend": {"type": "string", "enum": ["legacy", "cua"], "default": "legacy"},
-                    "element_token": {"type": "string", "description": "Opaque token from the latest Cua capture; never invent a token or use a bare index."},
-                    "action": {
-                        "type": "string",
-                        "enum": sorted(VALID_ACTIONS | CUA_ACTIONS | USAGE_ACTIONS),
-                        "description": "Action to perform",
-                    },
-                    "wait_timeout_seconds": {"type": "number", "minimum": 0, "maximum": 604800, "default": 86400,
-                                             "description": "Maximum internal acquire wait; no model calls while waiting. Seconds, at most seven days."},
-                    "x": {"type": "integer", "description": "X coordinate (absolute screen pixels)"},
-                    "y": {"type": "integer", "description": "Y coordinate (absolute screen pixels)"},
-                    "x2": {"type": "integer", "description": "Drag destination X"},
-                    "y2": {"type": "integer", "description": "Drag destination Y"},
-                    "text": {"type": "string", "description": "Text to type"},
-                    "keys": {"type": "string", "description": "Key combination (e.g. 'Win+R', 'Ctrl+C')"},
-                    "direction": {"type": "string", "enum": ["up", "down", "left", "right"], "description": "Scroll direction"},
-                    "amount": {"type": "integer", "description": "Scroll amount (ticks)", "default": 3},
-                    "ms": {"type": "integer", "description": "Wait duration in milliseconds"},
-                    "region": {
-                        "type": "array",
-                        "items": {"type": "integer"},
-                        "description": "Screenshot crop region [x1, y1, x2, y2]",
-                    },
-                    "redact_regions": {
-                        "type": "array",
-                        "items": {"type": "array", "items": {"type": "integer"}},
-                        "description": "Regions to black out [[x1,y1,x2,y2], ...]",
-                    },
-                    "node_id": {"type": "string", "description": "Target node ID (auto-set in replace mode)"},
+# Built-in discovery only recognizes module-level registrations.
+registry.register(
+    name="node_computer_use",
+    toolset="node",
+    schema={
+        "name": "node_computer_use",
+        "description": "Remote desktop control. For verification, acquire waits internally for the node and starts turn-scoped automatic renewal; release ends it. Acquire before launching a game. No model polling is needed; interruption, timeout, or unknown state returns failure. Legacy coordinate actions may move focus; backend=cua is opt-in/background-only and requires a running driver. Capture exact pid/window_id before using an element_token; delivery is not proof of task success. No backend fallback.",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                **{k: COMPUTER_USE_SCHEMA["parameters"]["properties"][k]
+                   for k in ("pid", "window_id", "mode", "coordinate", "delivery_mode", "capture_after")},
+                "backend": {"type": "string", "enum": ["legacy", "cua"], "default": "legacy"},
+                "element_token": {"type": "string", "description": "Opaque token from the latest Cua capture; never invent a token or use a bare index."},
+                "action": {
+                    "type": "string",
+                    "enum": sorted(VALID_ACTIONS | CUA_ACTIONS | USAGE_ACTIONS),
+                    "description": "Action to perform",
                 },
-                "required": ["action"],
+                "wait_timeout_seconds": {"type": "number", "minimum": 0, "maximum": 604800, "default": 86400,
+                                         "description": "Maximum internal acquire wait; no model calls while waiting. Seconds, at most seven days."},
+                "x": {"type": "integer", "description": "X coordinate (absolute screen pixels)"},
+                "y": {"type": "integer", "description": "Y coordinate (absolute screen pixels)"},
+                "x2": {"type": "integer", "description": "Drag destination X"},
+                "y2": {"type": "integer", "description": "Drag destination Y"},
+                "text": {"type": "string", "description": "Text to type"},
+                "keys": {"type": "string", "description": "Key combination (e.g. 'Win+R', 'Ctrl+C')"},
+                "direction": {"type": "string", "enum": ["up", "down", "left", "right"], "description": "Scroll direction"},
+                "amount": {"type": "integer", "description": "Scroll amount (ticks)", "default": 3},
+                "ms": {"type": "integer", "description": "Wait duration in milliseconds"},
+                "region": {
+                    "type": "array",
+                    "items": {"type": "integer"},
+                    "description": "Screenshot crop region [x1, y1, x2, y2]",
+                },
+                "redact_regions": {
+                    "type": "array",
+                    "items": {"type": "array", "items": {"type": "integer"}},
+                    "description": "Regions to black out [[x1,y1,x2,y2], ...]",
+                },
+                "node_id": {"type": "string", "description": "Target node ID (auto-set in replace mode)"},
             },
+            "required": ["action"],
         },
-        handler=lambda args, **kw: computer_use(**args, session_id=kw.get("session_id") or kw.get("task_id")),
-    )
-except ImportError:
-    pass
+    },
+    handler=lambda args, **kw: computer_use(**args, session_id=kw.get("session_id") or kw.get("task_id")),
+)
