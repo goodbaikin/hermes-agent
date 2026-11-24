@@ -17,8 +17,8 @@ _RUN_STREAM_TTL = 300
 _RUN_STATUS_TTL = 3600
 
 
-def _approval_event_choices(*, smart_denied: bool, allow_permanent: bool) -> list[str]:
-    if smart_denied:
+def _approval_event_choices(*, smart_denied: bool, allow_permanent: bool, allow_session: bool = True) -> list[str]:
+    if smart_denied or not allow_session:
         return ["once", "deny"]
     if allow_permanent:
         return ["once", "session", "always", "deny"]
@@ -214,6 +214,7 @@ async def handle_runs(
                     "choices": _approval_event_choices(
                         smart_denied=bool(event.get("smart_denied")),
                         allow_permanent=event.get("allow_permanent") is not False,
+                        allow_session=event.get("allow_session") is not False,
                     ),
                 })
                 _set_run_status(
