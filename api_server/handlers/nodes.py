@@ -29,6 +29,13 @@ async def handle_node_invoke(request: web.Request, *, check_auth) -> web.Respons
     timeout_ms = body.get("timeoutMs", 30000)
     idempotency_key = body.get("idempotencyKey")
 
+    if command == "computer.cua" and isinstance(params, dict) and params.get("delivery_mode") == "foreground":
+        from tools.node_invoke import consume_foreground_receipt
+        if not consume_foreground_receipt(node_id, params):
+            return web.json_response({"ok": False, "error": {
+                "code": "foreground_approval_required", "message": "Request foreground input through node_computer_use",
+            }})
+
     result = await NODE_REGISTRY.invoke(
         node_id=node_id,
         command=command,

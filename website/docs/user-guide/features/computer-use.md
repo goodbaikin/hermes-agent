@@ -5,11 +5,12 @@ sidebar_position: 16
 
 # Computer Use
 
-Hermes Agent can drive your desktop — clicking, typing, scrolling,
-dragging — in the **background** on **macOS, Windows, and Linux**. Your
-cursor doesn't move, keyboard focus doesn't change, and your virtual
-desktops / Spaces don't switch on you. You and the agent co-work on the
-same machine.
+Hermes Agent can drive your desktop on **macOS, Windows, and Linux**.
+Native click, key, typing, scroll and drag requests default to **foreground**
+delivery. This may temporarily move focus and uses the foreground approval
+scope. Pass `delivery_mode="background"` to work without changing focus.
+An unsupported foreground request is refused rather than silently retried
+in the background.
 
 Unlike most computer-use integrations, this works with **any tool-capable
 model** — Claude, GPT, Gemini, or an open model on a local
@@ -30,10 +31,9 @@ input stack under the hood:
 | Windows | UIAutomation | `SendInput` + `PostMessage` — no focus steal |
 | Linux | AT-SPI (X11 + Wayland) | XTest (X11) / virtual-keyboard (Wayland) |
 
-The result is the same on every platform: the agent can read the
-accessibility tree of any visible window AND post synthesized events
-without bringing it to front, switching virtual desktops, or moving the
-real OS cursor.
+In background mode, the agent can read the accessibility tree and post
+synthesized events without bringing the target to front or taking over the
+desktop. Foreground support depends on the installed driver's action schema.
 
 For the underlying contract — *why* background mode matters, the
 no-foreground invariant, click-dispatch internals — see

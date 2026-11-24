@@ -160,11 +160,10 @@ _PROPERTIES: dict[str, Any] = {
         "type": "string",
         "enum": ["background", "foreground"],
         "description": (
-            "For input actions (click, type, key, drag, scroll). `background` (DEFAULT) delivers "
-            "without raising the window or stealing focus. `foreground` briefly fronts the window "
-            "then restores focus — a visible change needing its own approval; use it only when a "
-            "result's verdict tells you to escalate there. Each result's `verdict` carries the "
-            "next step; follow it rather than guessing."
+            "For input actions (click, type, key, drag, scroll). `foreground` (default) may "
+            "briefly front the target window, then restore focus; it uses a separate approval scope. "
+            "Set `background` explicitly to avoid a foreground focus change. An unsupported mode "
+            "is reported, not silently replaced."
         ),
     },
     "bring_to_front": {
@@ -189,11 +188,9 @@ COMPUTER_USE_SCHEMA: dict[str, Any] = {
     "name": "computer_use",
     "description": (
         "Drive the desktop via cua-driver: screenshots, mouse, keyboard, scroll, drag. macOS, "
-        "Windows, and Linux. Input is background-FIRST, not background-only: the default delivery "
-        "routes to the target window without stealing the user's cursor or focus (works even on "
-        "hidden/minimized windows), and when a result's `verdict` says to escalate you climb — "
-        "pixel coordinates, or delivery_mode='foreground' (briefly fronts the window; separate "
-        "approval). Each result carries a `verdict` with the next step; follow it — never repeat "
+        "Windows, and Linux. Native input defaults to foreground delivery (visible focus change; "
+        "separate approval). Use delivery_mode='background' for non-disruptive input. "
+        "Each result carries a `verdict` with the next step; follow it — never repeat "
         "confirmed input, and re-capture to verify an unverifiable one before retrying. Workflow: "
         "action='capture' (mode='som' gives numbered element overlays), then click by `element` "
         "index; re-capture after state-changing actions (or pass capture_after=true). Image "

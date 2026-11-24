@@ -6,6 +6,8 @@ This avoids the process-isolation issue where Agent and Gateway run in separate 
 """
 
 import json
+import secrets
+import threading
 import urllib.request
 from typing import Any, Dict, Optional
 
@@ -76,6 +78,31 @@ def node_invoke(node_id: str, command: str, params: Optional[Dict[str, Any]] = N
         timeout=timeout_ms / 1000 + 5,
     )
     return json.dumps(result, ensure_ascii=False, default=str)
+
+
+# The model-visible generic RPC must not be able to manufacture foreground consent.
+# Receipts cross only this API process's loopback HTTP boundary and are single use.
+_foreground_receipts = {}
+_foreground_lock = threading.Lock()
+
+
+def invoke_approved_foreground_key(node_id, params):
+    receipt = secrets.token_urlsafe(32)
+    with _foreground_lock:
+        _foreground_receipts[receipt] = (node_id, params.copy())
+    try:
+        return node_invoke(node_id, "computer.cua", {**params, "foreground_receipt": receipt}, timeout_ms=150000)
+    finally:
+        with _foreground_lock:
+            _foreground_receipts.pop(receipt, None)
+
+
+def consume_foreground_receipt(node_id, params):
+    receipt = params.pop("foreground_receipt", None)
+    if not isinstance(receipt, str):
+        return False
+    with _foreground_lock:
+        return _foreground_receipts.pop(receipt, None) == (node_id, params)
 
 
 def _execute_local(command: str, params: Dict[str, Any]) -> str:

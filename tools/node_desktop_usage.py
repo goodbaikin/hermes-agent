@@ -96,13 +96,13 @@ class DesktopUsage:
                 self.stop.wait(min(1, max(0, wake - time.monotonic())))
         return {"success": False, "code": "desktop_wait_interrupted"}
 
-    def before_action(self, node):
+    def before_action(self, node, *, require_owner=False):
         with self.lock:
             if node in self.lost:
                 return self.lost[node]
             owned = node in self.nodes
         if not owned:
-            return None
+            return {"success": False, "code": "desktop_usage_required"} if require_owner else None
         if self._cancelled():
             return {"success": False, "code": "desktop_wait_interrupted"}
         result = self._call(node, "renew")

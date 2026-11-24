@@ -281,6 +281,9 @@ def handle_computer_use(args: dict[str, Any], **kwargs) -> Any:
     action = (args.get("action") or "").strip().lower()
     if not action:
         return json.dumps({"error": "missing `action`"})
+    if action in _INPUT_ACTIONS and action != "set_value" and args.get("delivery_mode") is None:
+        # Use the effective mode for both approval and delivery.
+        args = {**args, "delivery_mode": "foreground"}
     session_id = str(kwargs.get("session_id") or "")  # approval-state / daemon-mode isolation key
     # Bot Desktop lease: while a human drives the screen every action, capture included, is refused.
     from tools.bot_desktop import lease as _bd_lease
@@ -515,9 +518,9 @@ def _classify_action_result(res: ActionResult) -> dict[str, Any]:
             }
         return {"decision": "escalate", **({"recommended": res.escalation.get("recommended")}
                                            if isinstance(res.escalation, dict) else {}), "hint": (
-            "The input likely did not land. Climb one rung following `recommended`: 'px' → re-issue by coordinate; "
-            "'foreground' (or a failed pixel click) → re-issue with delivery_mode='foreground' (separate approval). "
-            "Do not predict the rung from the app being Electron/Chromium — react to this signal.")}
+            "The input likely did not land. Follow `recommended`: 'px' → re-issue by coordinate; "
+            "'foreground' → switch from background to foreground only if not already in foreground. "
+            "If foreground is unsupported, request background explicitly if it is appropriate. Do not blindly retry.")}
     return {"decision": "verify_fresh_state",  # transport success without semantic proof is not proof of effect
             "hint": "Transport succeeded but the effect is unproven. Re-capture and confirm before continuing."}
 

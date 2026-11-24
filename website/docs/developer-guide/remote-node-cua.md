@@ -17,8 +17,17 @@ absolute coordinates still use `backend=legacy` (default, potentially foreground
 For Cua, use `backend=cua`, `node_id=main`, `list_windows`, then `capture` with exact
 `pid`/`window_id`; use its opaque `element_token` for `click`/`type`.
 The trusted tool context supplies the session, never a model-selected public label.
-Cua refuses foreground, unsupported driver schemas, stale/wrong-scope tokens,
-missing binaries/daemons, and legacy pixel parameters. There is no fallback.
+Remote Cua uses background input for actions without a foreground route. It
+refuses unsupported schemas, stale or wrong-scope handles, missing drivers, and
+legacy pixel parameters. There is no automatic fallback.
+`key` with `keys=Enter` defaults to foreground input on Windows via the Hermes
+tool; specify `delivery_mode=background` to opt out. Acquire the desktop and
+capture the exact target in the same turn;
+the window must already be in front when the node sends Enter. The request
+requires one live human approval, even if ordinary approvals are disabled.
+Generic node RPC cannot request it; the API consumes a one-use receipt from the
+approved tool call in the same API process. Non-Windows nodes, other keys,
+other windows and automatic focus changes are not supported by this route.
 Every delivered input returns raw `action_result` and a fresh exact-window
 `capture`; inspect its postcondition before retrying. `verified=false` and
 `effect=unverifiable` are preserved, not promoted to task success.

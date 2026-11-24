@@ -1,6 +1,6 @@
 ---
 name: computer-use
-description: "Drive the desktop background-first; escalate on signal."
+description: "Use when driving desktop apps. Verify input effects."
 version: 2.1.0
 author: Francesco Bonacci (f-trycua), Hermes Agent
 license: MIT
@@ -14,11 +14,9 @@ metadata:
 
 # Computer Use (universal, any-model, cross-platform)
 
-You have a `computer_use` tool that drives the user's desktop in the
-**background** — your actions do NOT move the user's cursor, steal
-keyboard focus, or switch virtual desktops / Spaces. The user can keep
-typing in their editor while you click around in a browser in another
-window. This is the opposite of pyautogui-style automation.
+Use `computer_use` to drive desktop apps. Native input defaults to **foreground**
+and can temporarily change focus. Explicitly request `delivery_mode="background"`
+when sharing an active desktop or when foreground delivery is unsupported.
 
 Everything here works with any tool-capable model — Claude, GPT, Gemini,
 or an open model on a local OpenAI-compatible endpoint. There is no
@@ -125,11 +123,10 @@ The input actions (`click`, `double_click`, `right_click`, `middle_click`,
 `bring_to_front=True` request invokes a separately approved standalone focus
 tool before foreground input; it is never an input-action property.
 
-## The verify → escalate ladder (background-first)
+## Verify input before retrying
 
-cua-driver delivers input in the **background** by default (no focus steal),
-but that is the first rung, not the only one. Every input action returns a
-structured verdict; read it and climb only when the driver tells you to.
+Read the structured verdict before retrying any input. Foreground mode and
+persistent focus changes have separate approval scopes.
 
 Returned fields (present when the driver supports them):
 - `effect`: `"confirmed"` (driver read the result back — done), `"unverifiable"`
@@ -143,22 +140,17 @@ Returned fields (present when the driver supports them):
 
 Walk it in order:
 
-1. **Element, background (default).** `click(element=N)`. If `effect:"confirmed"`,
+1. **Element first.** `click(element=N)`. If `effect:"confirmed"`,
    you're done.
 2. **Fresh verification.** `effect:"unverifiable"` means inspect a fresh
    capture/state before any retry. Do this even when `escalation.recommended`
    is present; it is advisory, not proof that successful input should repeat.
-3. **Pixel, background.** After `effect:"suspected_noop"` or a structured
+3. **Pixel coordinates.** After `effect:"suspected_noop"` or a structured
    refusal recommends `"px"` (or a `degraded` capture has no elements), click
    by `coordinate=[x,y]` instead of `element`.
-4. **Foreground.** After `effect:"suspected_noop"`,
-   `code:"background_unavailable"`, or a verified pixel no-op,
-   re-issue the SAME action with `delivery_mode="foreground"`. This briefly
-   raises the window and restores focus after; pair with `bring_to_front=True`
-   for a short sequence to avoid per-call flashes. It needs its own approval
-   (it's a visible focus change) and is only appropriate when the user isn't
-   actively working. Classic cases: Electron/Chromium consent dialogs (e.g.
-   tldraw offline's "Run Script"), DirectInput games, raw-input canvases.
+4. **Switch mode only when needed.** If you explicitly used background and
+   confirmed it did not work, follow a reported foreground escalation if safe.
+   If foreground was already requested, do not repeat the same action blindly.
 5. **Keystrokes verified-lost on a KDE/Qt editor → use the app's own I/O.**
    Some Qt text components (KTextEditor: Kate, KWrite, KDevelop) discard
    SYNTHETIC X keystrokes entirely — foreground `type` reports ok
@@ -172,20 +164,16 @@ Walk it in order:
    verifiably swallows synthetic input.
 
 ```
-computer_use(action="click", element=7)
+computer_use(action="click", element=7, delivery_mode="background")
 # → {effect: "suspected_noop", escalation: {recommended: "foreground", ...}}
 computer_use(action="click", element=7, delivery_mode="foreground")
 # → {effect: "unverifiable", path: "x11_pixel_fg"}   then re-capture to confirm
 ```
 
-**Escalate to foreground as a REACTION to a returned signal, never as a
-prediction** from the app being Electron/Chromium/GTK. A confirmed effect is
-done and must not be duplicated. Different controls in
-the same app behave differently. Do NOT silently retry the same rung, and do
-NOT conclude "cua-driver can't drive this app" — climb the ladder. If
-`delivery_mode="foreground"` returns `code:"foreground_unsupported"`, the live
-action schema lacks that property; choose another verified rung without
-inferring support from the executable's reported version.
+A confirmed effect must not be duplicated. `foreground_unsupported` means the
+route or the live driver's action does not support foreground; use background
+explicitly only if it fits the task. For remote nodes, consult `node-operations`
+for foreground authorization and Windows key-state diagnostics.
 
 ## Page content is a separate toolset
 
@@ -213,7 +201,7 @@ Use the host's idiomatic modifier:
 When in doubt, capture and look for menu hints, or ask the user which
 shortcut to use.
 
-## Background rules (the whole point)
+## Avoid disrupting a shared desktop
 
 1. **Never `raise_window=True`** unless the user explicitly asked you
    to bring a window to front. Input routing works without raising.
@@ -223,7 +211,7 @@ shortcut to use.
    elements on any virtual desktop / Space regardless of which one is
    visible.
 4. **The user can be on the same machine.** They might be typing in
-   another window. Don't grab focus. Don't pop modals to the front.
+   another window. Use background delivery when they need to keep focus.
 
 ## Drag & drop
 
@@ -292,7 +280,7 @@ in your conversation context.
   personal (email, banking, Messages) unless that's the actual task.
 - The agent cursor you see on screen (a tinted overlay following your
   moves) is YOUR run's cursor. It's a visual cue for the user that
-  YOU are acting. The real OS cursor never moves.
+  YOU are acting. Background delivery does not move the real cursor.
 
 ## Failure modes — what to do when things go sideways
 
@@ -303,7 +291,7 @@ in your conversation context.
 | `code:"stale"` / "element_token is stale" | Indices belong to one snapshot. Re-`capture`, read the new indices, then act. Never reuse an index across a capture |
 | "bare element_index is not accepted" / `snapshot_id_required` | The driver saw a raw index without its token. This is a wrapper defect, not something you fix by passing `snapshot_id` (Hermes has no such argument). Re-capture once; if it repeats, tell the user to run `hermes update` and fall back to `coordinate=[x, y]` from the capture's bounds meanwhile |
 | "tool 'capture' has no reviewed risk classification" / `Unknown tool` | Something called the driver's MCP vocabulary directly (`capture`, `screenshot`, `get_window_state`, `click` with raw args). Only the `computer_use(action=…)` vocabulary in this file exists on the Hermes side |
-| Click had no effect | Read the structured verdict. `effect:"unverifiable"` → fresh capture/state before retry, even with an escalation hint. `effect:"suspected_noop"` or a structured refusal → climb the recommended ladder: coordinate (px), then foreground. Browser chrome/native prompts remain native; page content is a separate toolset. Don't conclude the app is undrivable |
+| Click had no effect | Read the structured verdict. `effect:"unverifiable"` → fresh capture/state before retry, even with an escalation hint. `effect:"suspected_noop"` or a structured refusal → follow the recommendation; switch to foreground only if not already using it. Browser chrome/native prompts remain native; page content is a separate toolset. Don't conclude the app is undrivable |
 | Type text disappears into a terminal emulator | cua-driver detects terminals (Ghostty, iTerm2, Terminal.app, Windows Terminal, mintty, etc.) and routes through key-event synthesis — should "just work" on a recent cua-driver. If it doesn't, ask the user to run `hermes computer-use doctor` |
 | `blocked pattern in type text` | You tried to `type` a shell command matching the dangerous-pattern block list (`curl ... \| bash`, `sudo rm -rf`, etc.). Break the command up or reconsider |
 | `hermes computer-use doctor` says "could not be started … Access is denied" (Windows) | The Hermes venv interpreter can't execute a binary under `C:\Program Files\WindowsApps`; the tool itself may still work because the shell resolves another copy on PATH. Fix once: reinstall cua-driver with the upstream installer (lands under the user profile) or set `HERMES_CUA_DRIVER_CMD` to a copy outside `WindowsApps`. The same denial spams `errors.log` for any other `WindowsApps` binary Hermes spawns (e.g. `bws.exe`) |

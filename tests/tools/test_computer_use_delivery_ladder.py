@@ -210,17 +210,18 @@ def test_foreground_refused_on_old_driver():
     assert sess.calls == []
 
 
-def test_dispatcher_threads_delivery_mode_to_backend(grant_computer_use_approvals):
-    """End-to-end through the tool dispatcher with the noop backend."""
+@pytest.mark.parametrize("params,expected", [({}, "foreground"), ({"delivery_mode": "background"}, "background")])
+def test_dispatcher_uses_same_delivery_for_approval_and_input(monkeypatch, params, expected):
     from tools.computer_use import tool as cu
+    approvals = []
+    monkeypatch.setattr(cu, "_request_approval", lambda action, args: approvals.append((action, args.get("delivery_mode"))))
     with patch.object(cu, "_new_backend", lambda mode: NoopBackend()):
         reset_backend()
         be = cu._get_backend()
-        cu.handle_computer_use({"action": "click", "element": 5,
-                                "delivery_mode": "foreground"})
-        # noop records kwargs; find the click call
+        cu.handle_computer_use({"action": "click", "element": 5, **params})
         clicks = [kw for (name, kw) in be.calls if name == "click"]  # type: ignore[attr-defined]
-        assert clicks and clicks[-1].get("delivery_mode") == "foreground"
+        assert clicks and clicks[-1].get("delivery_mode") == expected
+        assert approvals == [("click", expected)]
 
 
 # ---------------------------------------------------------------------------
