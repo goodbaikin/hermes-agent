@@ -38,6 +38,24 @@ def test_opt_in_parser_and_registration(node):
     assert "node_computer_use" in resolve_toolset("node")
 
 
+def test_fresh_api_tool_discovery_exposes_remote_desktop_only_on_opt_in(tmp_path):
+    probe = '''
+from hermes_cli.tools_config import _get_platform_tools
+from model_tools import get_tool_definitions
+
+for config, expected in (({}, False), ({"platform_toolsets": {"api_server": ["hermes-api-server", "node"]}}, True)):
+    tools = get_tool_definitions(
+        enabled_toolsets=sorted(_get_platform_tools(config, "api_server")),
+        quiet_mode=True, skip_tool_search_assembly=True,
+    )
+    assert ("node_computer_use" in {item["function"]["name"] for item in tools}) == expected
+'''
+    subprocess.run(
+        [sys.executable, "-c", probe], cwd=Path(__file__).resolve().parents[2],
+        env={**os.environ, "HERMES_HOME": str(tmp_path)}, check=True, timeout=30,
+    )
+
+
 @pytest.mark.parametrize("params", [
     {"action": "capture"}, {"action": "capture", "pid": True, "window_id": 2},
     {"action": "capture", "pid": 1, "window_id": 2, "delivery_mode": "foreground"},
