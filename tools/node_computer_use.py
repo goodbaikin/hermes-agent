@@ -13,7 +13,7 @@ import base64
 import hashlib
 import json
 import uuid
-from typing import Any, Dict
+from typing import Any
 
 from tools.computer_use.schema import COMPUTER_USE_SCHEMA
 from tools.registry import registry
@@ -63,18 +63,18 @@ VALID_ACTIONS = {
 
 def computer_use(
     action: str,
-    x: int = None,
-    y: int = None,
-    x2: int = None,
-    y2: int = None,
-    text: str = None,
-    keys: str = None,
-    direction: str = None,
-    amount: int = None,
-    ms: int = None,
-    region: list = None,
-    redact_regions: list = None,
-    node_id: str = None,
+    x: int | None = None,
+    y: int | None = None,
+    x2: int | None = None,
+    y2: int | None = None,
+    text: str | None = None,
+    keys: str | None = None,
+    direction: str | None = None,
+    amount: int | None = None,
+    ms: int | None = None,
+    region: list | None = None,
+    redact_regions: list | None = None,
+    node_id: str | None = None,
     backend: str = "legacy",
     wait_timeout_seconds: float = 86400,
     session_id: str | None = None,
@@ -99,7 +99,7 @@ def computer_use(
         return json.dumps({"error": f"Unknown action: {action}"}, ensure_ascii=False)
 
     # Build params dict, omitting None values
-    params: Dict[str, Any] = {"action": action}
+    params: dict[str, Any] = {"action": action}
     for key, val in [
         ("x", x), ("y", y), ("x2", x2), ("y2", y2),
         ("text", text), ("keys", keys),

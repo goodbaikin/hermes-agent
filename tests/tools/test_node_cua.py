@@ -85,7 +85,7 @@ def test_standalone_script_entrypoint(tmp_path):
         "import hermes_node_client as n; n.configure_runtime_features(False, True); "
         "assert 'computer.cua' in n.COMMANDS; "
         "assert n.build_arg_parser().parse_args(['--allow-cua']).allow_cua"],
-        cwd=tmp_path, env={**os.environ, "PYTHONPATH": ""}, capture_output=True, text=True)
+        cwd=tmp_path, env={**os.environ, "PYTHONPATH": ""}, capture_output=True, text=True, check=False)
     assert proc.returncode == 0, proc.stderr
 
 
