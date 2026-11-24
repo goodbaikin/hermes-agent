@@ -15,7 +15,7 @@ API_BASE = "http://127.0.0.1:8642"
 API_KEY = "aZQU8VBHKYr!PF"
 
 
-def _api_request(path: str, method: str = "GET", body: Optional[Dict[str, Any]] = None, *, timeout: float = 30) -> Dict[str, Any]:
+def _api_request(path: str, method: str = "GET", body: Optional[dict[str, Any]] = None, *, timeout: float = 30) -> dict[str, Any]:
     """Make an HTTP request to the API Server."""
     url = f"{API_BASE}{path}"
     headers = {
@@ -54,7 +54,7 @@ def node_describe(node_id: str) -> str:
     return json.dumps({"ok": True, "node": node}, ensure_ascii=False, default=str)
 
 
-def node_invoke(node_id: str, command: str, params: Optional[Dict[str, Any]] = None, timeout_ms: int = 30000) -> str:
+def node_invoke(node_id: str, command: str, params: Optional[dict[str, Any]] = None, timeout_ms: int = 30000) -> str:
     """Invoke a command on a remote node."""
     try:
         timeout_ms = int(float(timeout_ms))
@@ -105,7 +105,7 @@ def consume_foreground_receipt(node_id, params):
         return _foreground_receipts.pop(receipt, None) == (node_id, params)
 
 
-def _execute_local(command: str, params: Dict[str, Any]) -> str:
+def _execute_local(command: str, params: dict[str, Any]) -> str:
     """ローカルで直接ツール実行"""
     try:
         from model_tools import handle_function_call

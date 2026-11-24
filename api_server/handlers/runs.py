@@ -70,7 +70,7 @@ async def handle_runs(
     previous_response_id = body.get("previous_response_id")
 
     # Accept explicit conversation_history from the request body.
-    conversation_history: List[Dict[str, str]] = []
+    conversation_history: list[dict[str, str]] = []
     raw_history = body.get("conversation_history")
     if raw_history:
         if not isinstance(raw_history, list):
@@ -117,7 +117,7 @@ async def handle_runs(
     approval_session_key = run_id
     ephemeral_system_prompt = instructions
     loop = asyncio.get_running_loop()
-    q: "asyncio.Queue[Optional[Dict]]" = asyncio.Queue()
+    q: asyncio.Queue[Optional[dict]] = asyncio.Queue()
     created_at = time.time()
     adapter._run_streams[run_id] = q
     adapter._run_streams_created[run_id] = created_at
@@ -125,7 +125,7 @@ async def handle_runs(
 
     event_cb = adapter._make_run_event_callback(run_id, loop)
 
-    def _put_event_if_active(event: Optional[Dict]) -> None:
+    def _put_event_if_active(event: Optional[dict]) -> None:
         if adapter._run_streams.get(run_id) is q:
             q.put_nowait(event)
 
@@ -202,7 +202,7 @@ async def handle_runs(
             )
             adapter._active_run_agents[run_id] = agent
 
-            def _approval_notify(approval_data: Dict[str, Any]) -> None:
+            def _approval_notify(approval_data: dict[str, Any]) -> None:
                 event = dict(approval_data or {})
                 if "command" in event:
                     from gateway.run import _redact_approval_command
@@ -422,7 +422,7 @@ async def handle_run_events(
         while True:
             try:
                 event = await asyncio.wait_for(q.get(), timeout=30.0)
-            except asyncio.TimeoutError:
+            except TimeoutError:
                 await response.write(b": keepalive\n\n")
                 continue
             if event is None:
@@ -610,7 +610,7 @@ def _set_run_status(
     run_id: str,
     status: str,
     **fields: Any,
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """Update pollable run status without exposing private agent objects."""
     now = time.time()
     current = adapter._run_statuses.get(run_id, {})
