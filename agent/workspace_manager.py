@@ -6,7 +6,7 @@ switching via CLI flag or slash command.
 """
 
 import threading
-from typing import Dict, List, Optional
+from typing import Optional
 
 from agent.workspace import Workspace
 
@@ -15,7 +15,7 @@ class WorkspaceManager:
     """One workspace manager per context-local Hermes home."""
 
     _instance = None  # Backward-compatible reference to the most recent instance.
-    _instances: Dict[str, "WorkspaceManager"] = {}
+    _instances: dict[str, "WorkspaceManager"] = {}
     _lock = threading.Lock()
 
     @staticmethod
@@ -49,7 +49,7 @@ class WorkspaceManager:
         with self._lock:
             if getattr(self, "_initialized", False):
                 return
-            self._workspaces: Dict[str, Workspace] = {}
+            self._workspaces: dict[str, Workspace] = {}
             self._active: str = "default"
             self._load_from_config()
             self._initialized = True
@@ -104,7 +104,7 @@ class WorkspaceManager:
         """Get the currently active workspace."""
         return self._workspaces.get(self._active, self._workspaces.get("default"))
 
-    def resolve_node(self, tool_name: str, params: Optional[Dict] = None) -> str:
+    def resolve_node(self, tool_name: str, params: Optional[dict] = None) -> str:
         """
         Resolve which node should execute the given tool call.
         Always returns the active workspace's node_id.
@@ -112,7 +112,7 @@ class WorkspaceManager:
         workspace = self.get_active()
         return workspace.node_id
 
-    def list_workspaces(self) -> List[str]:
+    def list_workspaces(self) -> list[str]:
         """List all available workspace names."""
         return list(self._workspaces.keys())
 
@@ -134,7 +134,7 @@ def get_active_workspace() -> Workspace:
     return get_workspace_manager().get_active()
 
 
-def resolve_node(tool_name: str, params: Optional[Dict] = None) -> str:
+def resolve_node(tool_name: str, params: Optional[dict] = None) -> str:
     """Convenience function: resolve node for a tool call."""
     return get_workspace_manager().resolve_node(tool_name, params)
 
