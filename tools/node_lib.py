@@ -7,12 +7,12 @@ Provides read/write/patch/exec/list functions that work with both remote nodes
 
 import base64
 import json
-from typing import Any, Dict, List, Optional
+from typing import Any, Optional
 
 from tools.node_invoke import node_invoke
 
 
-def _parse_result(result_str: str) -> Dict[str, Any]:
+def _parse_result(result_str: str) -> dict[str, Any]:
     """Parse node_invoke JSON result and check for errors."""
     result = json.loads(result_str)
     if not result.get("ok"):
@@ -31,7 +31,7 @@ def _parse_result(result_str: str) -> Dict[str, Any]:
     return result
 
 
-def node_read(node_id: str, path: str, offset: int = 1, limit: int = None) -> str:
+def node_read(node_id: str, path: str, offset: int = 1, limit: int | None = None) -> str:
     """Read a file from a node (text). Supports pagination via offset/limit."""
     # Expand ~ to home directory
     if path.startswith("~"):
@@ -72,7 +72,7 @@ def node_read(node_id: str, path: str, offset: int = 1, limit: int = None) -> st
     return payload.get("content", "")
 
 
-def node_write(node_id: str, path: str, content: str) -> Dict[str, Any]:
+def node_write(node_id: str, path: str, content: str) -> dict[str, Any]:
     """Write a file to a node (text)."""
     # Expand ~ to home directory
     if path.startswith("~"):
@@ -103,7 +103,7 @@ def node_write(node_id: str, path: str, content: str) -> Dict[str, Any]:
     return _parse_result(result_str)
 
 
-def node_patch(node_id: str, path: str, changes: List[Dict[str, Any]]) -> Dict[str, Any]:
+def node_patch(node_id: str, path: str, changes: list[dict[str, Any]]) -> dict[str, Any]:
     """Apply content-based patches to a file on a node."""
     text = node_read(node_id, path)
     
@@ -124,16 +124,16 @@ def node_patch(node_id: str, path: str, changes: List[Dict[str, Any]]) -> Dict[s
     return node_write(node_id, path, text)
 
 
-def node_patch_v4a(node_id: str, patch: str, base_dir: str | None = None) -> Dict[str, Any]:
+def node_patch_v4a(node_id: str, patch: str, base_dir: str | None = None) -> dict[str, Any]:
     """Apply a V4A patch payload to files on a node."""
-    params: Dict[str, Any] = {"patch": patch}
+    params: dict[str, Any] = {"patch": patch}
     if base_dir:
         params["base_dir"] = base_dir
     result_str = node_invoke(node_id, "file.patch", params)
     return _parse_result(result_str)
 
 
-def node_lsp_lint(node_id: str, path: str, content: str, workspace_root: str = None) -> List[Dict[str, Any]]:
+def node_lsp_lint(node_id: str, path: str, content: str, workspace_root: str | None = None) -> list[dict[str, Any]]:
     """Run LSP diagnostics on a file after write/patch.
 
     Returns a list of diagnostic dicts, or empty list if LSP is unavailable.
@@ -177,7 +177,7 @@ def node_lsp_lint(node_id: str, path: str, content: str, workspace_root: str = N
         return []
 
 
-def _timeout_seconds_to_ms(timeout: int | float | str | None) -> int:
+def _timeout_seconds_to_ms(timeout: float | str | None) -> int:
     """Return a sane node invocation timeout in milliseconds.
 
     The public ``node_exec`` tool exposes timeout in seconds, while the node
@@ -193,7 +193,7 @@ def _timeout_seconds_to_ms(timeout: int | float | str | None) -> int:
     return int(seconds * 1000)
 
 
-def node_exec(node_id: str, cmd: str, timeout: int = 300, cwd: Optional[str] = None) -> Dict[str, Any]:
+def node_exec(node_id: str, cmd: str, timeout: int = 300, cwd: Optional[str] = None) -> dict[str, Any]:
     """Execute a command on a node."""
     timeout_ms = _timeout_seconds_to_ms(timeout)
     params = {
@@ -234,9 +234,9 @@ def node_background(
     process_id: str = "",
     stdout_offset: int = 0,
     stderr_offset: int = 0,
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """Start, inspect, or stop a node-managed terminal process."""
-    params: Dict[str, Any] = {"action": action}
+    params: dict[str, Any] = {"action": action}
     if cmd:
         params["cmd"] = cmd
     if cwd:
@@ -251,15 +251,15 @@ def node_background(
     return result.get("payload", {})
 
 
-def node_list_dir(node_id: str, path: str) -> List[Dict[str, Any]]:
+def node_list_dir(node_id: str, path: str) -> list[dict[str, Any]]:
     """List directory contents on a node."""
     result_str = node_invoke(node_id, "file.list", {"path": path})
     result = _parse_result(result_str)
     return result["payload"].get("entries", [])
 
 
-def node_search(node_id: str, pattern: str, path: str = ".", file_glob: str = None, 
-                target: str = "content", limit: int = 50) -> List[Dict[str, Any]]:
+def node_search(node_id: str, pattern: str, path: str = ".", file_glob: str | None = None, 
+                target: str = "content", limit: int = 50) -> list[dict[str, Any]]:
     """Search files on a node using native node commands (search.content/search.files)."""
     
     # Resolve relative path to absolute for local node
@@ -311,7 +311,7 @@ def node_search(node_id: str, pattern: str, path: str = ".", file_glob: str = No
         ]
 
 
-def node_find_files(node_id: str, pattern: str, path: str = ".", limit: int = 50) -> List[str]:
+def node_find_files(node_id: str, pattern: str, path: str = ".", limit: int = 50) -> list[str]:
     """Find files by name pattern on a node using native search.files command."""
     
     # Resolve relative path to absolute for local node
@@ -342,7 +342,7 @@ def node_find_files(node_id: str, pattern: str, path: str = ".", limit: int = 50
 # Computer Use wrappers
 # ---------------------------------------------------------------------------
 
-def node_screenshot(node_id: str, region: list = None, redact_regions: list = None) -> dict:
+def node_screenshot(node_id: str, region: list | None = None, redact_regions: list | None = None) -> dict:
     """Take a screenshot on a remote node. Returns dict with screenshot_b64."""
     params = {"action": "screenshot"}
     if region:
@@ -435,9 +435,9 @@ def node_get_active_window(node_id: str) -> dict:
     return result.get("payload", {})
 
 
-def node_browser_debug_status(node_id: str, port: int = 9222, public_host: Optional[str] = None) -> Dict[str, Any]:
+def node_browser_debug_status(node_id: str, port: int = 9222, public_host: Optional[str] = None) -> dict[str, Any]:
     """Inspect a node's Chromium-family remote debugging endpoint."""
-    params: Dict[str, Any] = {"port": port}
+    params: dict[str, Any] = {"port": port}
     if public_host:
         params["public_host"] = public_host
     result_str = node_invoke(node_id, "browser.debug_status", params)
@@ -452,10 +452,10 @@ def node_browser_debug_launch(
     user_data_dir: Optional[str] = None,
     profile_directory: Optional[str] = None,
     public_host: Optional[str] = None,
-    extra_args: Optional[List[str]] = None,
-) -> Dict[str, Any]:
+    extra_args: Optional[list[str]] = None,
+) -> dict[str, Any]:
     """Launch a Chromium-family browser on a node with CDP enabled."""
-    params: Dict[str, Any] = {
+    params: dict[str, Any] = {
         "browser": browser,
         "port": port,
         "extra_args": extra_args or [],
