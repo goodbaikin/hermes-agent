@@ -471,11 +471,21 @@ def node_browser_debug_launch(
     return result.get("payload", {})
 
 
+def _as_tool_result(value: Any) -> str:
+    return value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
+
+
 # Tool registration
 try:
     from tools.registry import registry
-    
-    registry.register(
+
+    def _register(**spec):
+        """Serialize dict/list results; the registry accepts only JSON strings."""
+        handler = spec["handler"]
+        spec["handler"] = lambda args, **kw: _as_tool_result(handler(args, **kw))
+        registry.register(**spec)
+
+    _register(
         name="node_read",
         toolset="node",
         schema={
@@ -499,7 +509,7 @@ try:
             limit=args.get("limit"),
         ),
     )
-    registry.register(
+    _register(
         name="node_write",
         toolset="node",
         schema={
@@ -521,7 +531,7 @@ try:
             content=args.get("content", ""),
         ),
     )
-    registry.register(
+    _register(
         name="node_patch",
         toolset="node",
         schema={
@@ -554,7 +564,7 @@ try:
             changes=args.get("changes", []),
         ),
     )
-    registry.register(
+    _register(
         name="node_exec",
         toolset="node",
         schema={
@@ -576,7 +586,7 @@ try:
             timeout=args.get("timeout", 300),
         ),
     )
-    registry.register(
+    _register(
         name="node_list_dir",
         toolset="node",
         schema={
@@ -596,7 +606,7 @@ try:
             path=args.get("path", ""),
         ),
     )
-    registry.register(
+    _register(
         name="node_search",
         toolset="node",
         schema={
@@ -624,7 +634,7 @@ try:
             limit=args.get("limit", 50),
         ),
     )
-    registry.register(
+    _register(
         name="node_find_files",
         toolset="node",
         schema={
@@ -648,7 +658,7 @@ try:
             limit=args.get("limit", 50),
         ),
     )
-    registry.register(
+    _register(
         name="node_browser_debug_status",
         toolset="node",
         schema={
@@ -670,7 +680,7 @@ try:
             public_host=args.get("public_host"),
         ),
     )
-    registry.register(
+    _register(
         name="node_browser_debug_launch",
         toolset="node",
         schema={
