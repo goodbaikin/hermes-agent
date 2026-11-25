@@ -68,4 +68,10 @@ def test_node_exec_default_timeout_is_five_minutes():
     assert result["payload"]["output"] == "done"
 
 
+def test_node_exec_local_runs_on_this_host_with_stdin_and_cwd(tmp_path, monkeypatch):
+    monkeypatch.setattr("tools.environments.local._resolve_hermes_bin_dir", lambda: None)
+    with patch("model_tools.handle_function_call") as routed:
+        result = node_lib.node_exec("local", "pwd; cat <<'EOF'\nあ\nEOF\nexit 3", cwd=str(tmp_path))
 
+    routed.assert_not_called()
+    assert result["payload"] == {"output": f"{tmp_path}\nあ\n", "stderr": "", "exit_code": 3}

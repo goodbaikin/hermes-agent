@@ -7,9 +7,12 @@ This avoids the process-isolation issue where Agent and Gateway run in separate 
 
 import json
 import secrets
+import subprocess
 import threading
 import urllib.request
 from typing import Any, Dict, Optional
+
+from tools.environments.local import build_subprocess_env
 
 API_BASE = "http://127.0.0.1:8642"
 API_KEY = "aZQU8VBHKYr!PF"
@@ -107,6 +110,19 @@ def consume_foreground_receipt(node_id, params):
 
 def _execute_local(command: str, params: dict[str, Any]) -> str:
     """ローカルで直接ツール実行"""
+    if command == "terminal.exec":
+        # handle_function_call has no terminal.exec and would apply workspace routing.
+        try:
+            proc = subprocess.run(
+                params.get("cmd", ""), shell=True, capture_output=True, text=True, check=False,
+                cwd=params.get("cwd") or None, env=build_subprocess_env(),
+                timeout=int(params.get("timeoutMs") or 300000) / 1000,
+            )
+        except subprocess.TimeoutExpired:
+            return json.dumps({"ok": False, "error": {"code": "TIMEOUT", "message": "local command timed out"}})
+        return json.dumps({"ok": True, "payload": {
+            "stdout": proc.stdout, "stderr": proc.stderr, "exitCode": proc.returncode,
+        }}, ensure_ascii=False)
     try:
         from model_tools import handle_function_call
         result = handle_function_call(command, params)
