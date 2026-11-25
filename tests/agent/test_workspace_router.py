@@ -174,6 +174,36 @@ def test_workspace_managers_are_isolated_by_profile_home(tmp_path):
         WorkspaceManager._instances = previous_instances
 
 
+def test_terminal_route_tracks_profile_workspace_config_replacement(tmp_path):
+    from tools.terminal_tool import _plan_execution
+
+    config = tmp_path / "config.yaml"
+    config.write_text("workspace_mode: replace\nactive_workspace: default\n", encoding="utf-8")
+    token = set_hermes_home_override(tmp_path)
+    try:
+        def plan():
+            return _plan_execution(
+                "hostname", task_id="workspace-reload", timeout=5,
+                background=False, _host_local=False,
+            )
+
+        assert plan().node_id is None
+        replacement = tmp_path / "config.new"
+        replacement.write_text(
+            "workspace_mode: replace\nactive_workspace: dev\nworkspaces:\n"
+            "  dev:\n    node_id: dev-win01\n"
+            "    path_prefixes: ['C:/workspace/project']\n",
+            encoding="utf-8",
+        )
+        replacement.replace(config)
+        updated = plan()
+        assert (updated.env_type, updated.node_id, updated.cwd) == (
+            "node", "dev-win01", "C:/workspace/project",
+        )
+    finally:
+        reset_hermes_home_override(token)
+
+
 def test_foreground_terminal_uses_profile_node_through_normal_dispatch(tmp_path, monkeypatch):
     from model_tools import handle_function_call
     from tools import node_lib, terminal_tool

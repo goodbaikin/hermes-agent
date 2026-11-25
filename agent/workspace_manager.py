@@ -6,6 +6,7 @@ switching via CLI flag or slash command.
 """
 
 import threading
+from pathlib import Path
 from typing import Optional
 
 from agent.workspace import Workspace
@@ -17,6 +18,7 @@ class WorkspaceManager:
     _instance = None  # Backward-compatible reference to the most recent instance.
     _instances: dict[str, "WorkspaceManager"] = {}
     _lock = threading.Lock()
+    _config_version: tuple[int, int, int, int] | None
 
     @staticmethod
     def _home_key() -> str:
@@ -30,9 +32,17 @@ class WorkspaceManager:
     def __new__(cls):
         home_key = cls._home_key()
         with cls._lock:
+            try:
+                stat = (Path(home_key) / "config.yaml").stat()
+                version = (stat.st_dev, stat.st_ino, stat.st_mtime_ns, stat.st_size)
+            except OSError:
+                version = None
             instance = cls._instances.get(home_key)
-            if instance is None:
+            # Config writes are atomic replacements. Publish a new snapshot so
+            # in-flight callers never see a partially reloaded workspace map.
+            if instance is None or instance._config_version != version:
                 instance = super().__new__(cls)
+                instance._config_version = version
                 instance._initialized = False
                 cls._instances[home_key] = instance
             cls._instance = instance
