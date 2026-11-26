@@ -21,7 +21,8 @@ from tools.node_invoke import invoke_approved_foreground_input, node_invoke
 from tools.registry import registry
 
 CUA_INPUT_ACTIONS = {"click", "double_click", "right_click", "type", "key", "scroll"}
-CUA_ACTIONS = CUA_INPUT_ACTIONS | {"capture", "list_apps", "list_windows", "end_session"}
+CUA_FOREGROUND_ACTIONS = CUA_INPUT_ACTIONS | {"bring_to_front"}
+CUA_ACTIONS = CUA_FOREGROUND_ACTIONS | {"capture", "list_apps", "list_windows", "end_session"}
 USAGE_ACTIONS = {"acquire", "release"}
 
 def _approve_foreground_input(node_id, pid, window_id, action, keys=None):
@@ -32,8 +33,10 @@ def _approve_foreground_input(node_id, pid, window_id, action, keys=None):
     if _get_approval_mode() == "off":
         return _approved()
     operation = f"key {json.dumps(keys[:80])}" if action == "key" and isinstance(keys, str) else action
+    description = ("Bring a remote window to the foreground and leave it there" if action == "bring_to_front"
+                   else "Run one foreground input on a remote node")
     return _run_approval_gate(
-        pattern_key=f"node-cua:foreground:{action}", description="Run one foreground input on a remote node",
+        pattern_key=f"node-cua:foreground:{action}", description=description,
         display_target=f"{node_id}: {operation} (PID {pid}, window {window_id})",
         autoapprove_log_prefix="Remote foreground input", human_only=True,
     )
@@ -117,18 +120,21 @@ def computer_use(
     if action not in (CUA_ACTIONS if backend == "cua" else VALID_ACTIONS):
         return json.dumps({"error": f"Unknown action: {action}"}, ensure_ascii=False)
 
-    if kwargs.get("delivery_mode") is None and backend == "cua" and action in CUA_INPUT_ACTIONS:
+    if action == "bring_to_front" and kwargs.get("delivery_mode") not in (None, "foreground"):
+        return json.dumps({"success": False, "code": "foreground_required",
+                           "error": "bring_to_front requires foreground delivery"})
+    if kwargs.get("delivery_mode") is None and backend == "cua" and action in CUA_FOREGROUND_ACTIONS:
         kwargs["delivery_mode"] = "foreground"
     foreground = kwargs.get("delivery_mode") == "foreground"
     usage_session = None
     if foreground:
         pid, window_id = kwargs.get("pid"), kwargs.get("window_id")
-        if (backend != "cua" or action not in CUA_INPUT_ACTIONS
+        if (backend != "cua" or action not in CUA_FOREGROUND_ACTIONS
                 or not node_id or node_id == "local" or not session_id
                 or any(type(v) is not int or v <= 0 for v in (pid, window_id))
                 or kwargs.get("bring_to_front") or kwargs.get("raise_window")):
             return json.dumps({"success": False, "code": "foreground_target_required",
-                               "error": "Use a Cua input action with an exact remote pid/window_id"})
+                               "error": "Foreground actions require Cua and an exact remote pid/window_id"})
         if usage is None:
             return json.dumps({"success": False, "code": "desktop_usage_required"})
         failure = usage.before_action(node_id, require_owner=True)
@@ -211,7 +217,7 @@ registry.register(
                 "action": {
                     "type": "string",
                     "enum": sorted(VALID_ACTIONS | CUA_ACTIONS | USAGE_ACTIONS),
-                    "description": "Action to perform",
+                    "description": "Action to perform. Cua bring_to_front leaves an exact captured Windows target in front without sending input; acquire the desktop first.",
                 },
                 "wait_timeout_seconds": {"type": "number", "minimum": 0, "maximum": 604800, "default": 86400,
                                          "description": "Maximum internal acquire wait; no model calls while waiting. Seconds, at most seven days."},
