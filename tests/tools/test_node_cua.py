@@ -90,25 +90,36 @@ def test_standalone_script_entrypoint(tmp_path):
 
 
 @pytest.mark.parametrize("tree_field", ["tree_format", "include_accessibility_tree", None])
-def test_capture_uses_advertised_structured_tree_contract(tree_field):
+@pytest.mark.parametrize("mode,include_screenshot", [("som", True), ("ax", False), ("vision", True)])
+def test_capture_uses_advertised_tree_contract(tree_field, mode, include_screenshot):
+    called = []
+
     class Driver(CuaHandler):
         async def _run(self, *args):
             assert args == ("describe", "get_window_state")
             fields = {"pid": {}, "window_id": {}, "session": {}, "include_screenshot": {}}
             if tree_field:
-                fields[tree_field] = {}
+                fields[tree_field] = {"enum": ["elements", "none"]} if tree_field == "tree_format" else {}
             return 0, "name: get_window_state\n\ninput_schema:\n" + json.dumps({"properties": fields}), ""
 
         async def _call(self, tool, args):
+            called.append(tool)
             assert tool == "get_window_state"
-            assert args[tree_field] == ("elements" if tree_field == "tree_format" else True)
+            expected_tree = ("none" if mode == "vision" else "elements") if tree_field == "tree_format" else mode != "vision"
+            assert args["include_screenshot"] is include_screenshot
+            assert args[tree_field] == expected_tree
             assert ("tree_format" in args) != ("include_accessibility_tree" in args)
-            return {"success": True, "elements": [{"element_token": "s00000001:0"}]}
+            return {"success": True, "screenshot_png_b64": "image", "elements": [{"element_token": "s00000001:0"}]}
 
-    result = asyncio.run(Driver()({"action": "capture", "session": "run", "pid": 1, "window_id": 2}))
+    driver = Driver()
+    result = asyncio.run(driver({"action": "capture", "session": "run", "pid": 1, "window_id": 2, "mode": mode}))
     assert result["success"] is bool(tree_field)
     if not tree_field:
-        assert "structured element capture" in result["error"]
+        assert not called
+        assert ("image-only capture" if mode == "vision" else "structured element capture") in result["error"]
+    elif mode == "vision":
+        assert result["screenshot_png_b64"] == "image" and not result.get("elements")
+        assert driver.snapshots["run", 1, 2] == (set(), True)
 
 
 @pytest.mark.platforms("windows")

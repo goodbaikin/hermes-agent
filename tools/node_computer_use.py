@@ -209,7 +209,10 @@ registry.register(
             "type": "object",
             "properties": {
                 **{k: COMPUTER_USE_SCHEMA["parameters"]["properties"][k]
-                   for k in ("pid", "window_id", "mode", "coordinate", "capture_after")},
+                   for k in ("pid", "window_id", "coordinate", "capture_after")},
+                "mode": {"type": "string", "enum": ["som", "vision", "ax"],
+                         "description": "Capture and post-input readback: som = image and tree (default); "
+                                        "vision = image only, no accessibility tree; ax = tree only."},
                 "delivery_mode": {"type": "string", "enum": ["background", "foreground"],
                                   "description": "Cua input defaults to foreground; use background explicitly to opt out."},
                 "backend": {"type": "string", "enum": ["legacy", "cua"], "default": "legacy"},
@@ -217,7 +220,9 @@ registry.register(
                 "action": {
                     "type": "string",
                     "enum": sorted(VALID_ACTIONS | CUA_ACTIONS | USAGE_ACTIONS),
-                    "description": "Action to perform. Cua bring_to_front leaves an exact captured Windows target in front without sending input; acquire the desktop first.",
+                    "description": "Action to perform. After acquire and capture, Cua bring_to_front leaves that "
+                                   "exact Windows target in front without input. Read its requested_target and "
+                                   "foreground_target to confirm focus; no extra command is needed.",
                 },
                 "wait_timeout_seconds": {"type": "number", "minimum": 0, "maximum": 604800, "default": 86400,
                                          "description": "Maximum internal acquire wait; no model calls while waiting. Seconds, at most seven days."},

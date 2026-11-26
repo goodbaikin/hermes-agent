@@ -227,10 +227,23 @@ def test_foreground_http_rejects_raw_and_replayed_invokes(monkeypatch, action):
     assert len(calls) == 1 and calls[0]["params"] == params
 
 
-@pytest.mark.parametrize("now_hwnd", [2, 9, None])
-def test_node_focus_requires_capture_and_owner_and_verifies_exact_hwnd(now_hwnd):
+@pytest.mark.parametrize("driver_success,observations,expected", [
+    (False, [(9, 9), (1, 2)], True),
+    (None, [(9, 9), (1, 2)], True),  # Non-JSON stderr from the CLI.
+    (True, [(9, 2)], False),         # Same HWND, wrong process.
+    (True, [None], False),
+])
+def test_node_focus_requires_capture_and_owner_and_verifies_exact_hwnd(monkeypatch, driver_success, observations, expected):
     calls = []
+    reads = []
     owner = "other-turn"
+
+    def read_foreground():
+        state = observations[min(len(reads), len(observations) - 1)]
+        reads.append(state)
+        return None if state is None else dict(pid=state[0], window_id=state[1])
+
+    monkeypatch.setattr("node_client.cua_handler._windows_foreground_target", read_foreground)
 
     async def usage_status(_):
         return {"state": "HermesUses", "hermes_session": owner}
@@ -244,7 +257,9 @@ def test_node_focus_requires_capture_and_owner_and_verifies_exact_hwnd(now_hwnd)
             calls.append((tool, args))
             if tool == "get_window_state":
                 return {"success": True, "elements": []}
-            return {"success": True, "previous_fg_hwnd": 9, "now_fg_hwnd": now_hwnd}
+            if driver_success is None:
+                raise ValueError("driver did not confirm focus")
+            return {"success": driver_success, "previous_fg_hwnd": 9, "now_fg_hwnd": 2 if driver_success else 9}
 
     async def run():
         nonlocal owner
@@ -258,13 +273,16 @@ def test_node_focus_requires_capture_and_owner_and_verifies_exact_hwnd(now_hwnd)
         owner = "this-turn"
         assert not (await handler({**focus, "delivery_mode": "background"}))["success"]
         assert not (await handler({**focus, "keys": "Enter"}))["success"]
-        assert not calls
+        assert not calls and not reads
         result = await handler(focus)
         assert calls == [("bring_to_front", target)]
-        assert result["success"] is (now_hwnd == 2)
-        if now_hwnd == 2:
-            assert result["verified"] and result["previous_fg_hwnd"] == 9
-        else:
+        assert 2 <= len(reads) <= 6
+        assert result["success"] is expected and result["verified"] is expected
+        assert result["requested_target"] == {"pid": 1, "window_id": 2}
+        actual = observations[-1]
+        assert result["foreground_target"] == (None if actual is None else dict(pid=actual[0], window_id=actual[1]))
+        assert result["driver_result"]["success"] is bool(driver_success)
+        if not expected:
             assert result["code"] == "foreground_target_not_active"
 
     asyncio.run(run())
@@ -281,6 +299,7 @@ def test_node_focus_requires_capture_and_owner_and_verifies_exact_hwnd(now_hwnd)
 ])
 def test_node_forwards_exact_foreground_input(action, tool, fields):
     sent = []
+    captures = []
     owner = "other-turn"
     modes = ["background", "foreground"]
     target = (dict(pid=1, window_id=2) if tool in {"double_click", "right_click"}
@@ -293,19 +312,22 @@ def test_node_forwards_exact_foreground_input(action, tool, fields):
         async def _run(self, *args):
             verb, name, *payload = args
             if verb == "describe":
-                props = ({k: {} for k in ("pid", "window_id", "session", "include_screenshot", "tree_format")}
+                props = ({k: {} for k in ("pid", "window_id", "session", "include_screenshot", "include_accessibility_tree")}
                          if name == "get_window_state" else
                          {**{k: {} for k in ("session", *target, *fields)}, "delivery_mode": {"enum": modes}})
                 return 0, "name: " + name + "\ninput_schema:\n" + json.dumps({"properties": props}), ""
-            if name != "get_window_state":
-                sent.append((name, json.loads(payload[0])))
+            args = json.loads(payload[0])
+            if name == "get_window_state":
+                captures.append(args)
+            else:
+                sent.append((name, args))
             return 0, json.dumps({"screenshot_png_b64": "image", "elements": []}), ""
 
     async def run():
         nonlocal owner
         driver = Driver(usage_status=usage_status)
         window = {"session": "driver-session", "pid": 1, "window_id": 2}
-        request = {**window, **action, "delivery_mode": "foreground", "usage_session": "this-turn"}
+        request = {**window, **action, "mode": "vision", "delivery_mode": "foreground", "usage_session": "this-turn"}
         assert not (await driver(request))["success"]
         assert (await driver({**window, "action": "capture"}))["success"]
         assert (await driver(request))["code"] == "desktop_usage_required"
@@ -317,6 +339,7 @@ def test_node_forwards_exact_foreground_input(action, tool, fields):
         modes.append("foreground")
         assert (await driver(request))["capture"]["success"]
         assert sent == [(tool, {"delivery_mode": "foreground", "session": "driver-session", **target, **fields})]
+        assert [c["include_accessibility_tree"] for c in captures] == [True, False]
 
     asyncio.run(run())
 
