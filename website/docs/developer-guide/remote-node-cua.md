@@ -25,9 +25,14 @@ The trusted tool context supplies the session, never a model-selected public lab
 Remote Cua defaults to foreground for keys, clicks (including double and right
 clicks), text, and scrolling. Specify `delivery_mode=background` to opt out.
 Acquire the desktop and capture the exact target in the same turn. The driver
-may bring that window forward for input. On Windows, a bare Enter uses a native
-held keypress and requires the target to already be in front. A live human
-must approve each foreground action unless the calling profile explicitly uses
+may bring that window forward temporarily for input. To leave a window in front
+on Windows without sending a key or click, use `action=bring_to_front` with its
+captured `pid` and `window_id`. The operation succeeds only if the driver
+confirms the requested HWND became foreground. To switch away and back, capture
+both windows and issue one `bring_to_front` operation per target. On Windows, a
+bare Enter uses a native held keypress and requires the target to already be in
+front. A live human must approve each foreground action unless the calling
+profile explicitly uses
 `approvals.mode: off`. That setting applies to all tool approvals in the profile;
 YOLO, smart, and unattended approval modes do not bypass this prompt.
 Generic node RPC cannot request it; the API consumes a one-use receipt from the

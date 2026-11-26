@@ -70,7 +70,8 @@ def test_coordinate_scroll_is_not_silently_delivered():
 ])
 @pytest.mark.parametrize("delivery", [{}, {"delivery_mode": "foreground"}])
 @pytest.mark.parametrize("action", [{"action": "key", "keys": "Ctrl+Enter"},
-                                   {"action": "click", "coordinate": [20, 30]}])
+                                   {"action": "click", "coordinate": [20, 30]},
+                                   {"action": "bring_to_front"}])
 def test_foreground_input_requires_approval_and_current_lease(monkeypatch, decision, owner_after, expected, delivery, action):
     from types import SimpleNamespace
     from tools import node_desktop_usage
@@ -183,7 +184,8 @@ def test_foreground_approval_uses_standalone_run_notifier(monkeypatch):
     assert adapter._approve_foreground_input("dev-win01", 1, 2, "key")["approved"]
 
 
-def test_foreground_http_rejects_raw_and_replayed_invokes(monkeypatch):
+@pytest.mark.parametrize("action", [{"action": "click", "coordinate": [7, 8]}, {"action": "bring_to_front"}])
+def test_foreground_http_rejects_raw_and_replayed_invokes(monkeypatch, action):
     from aiohttp.test_utils import make_mocked_request
     from api_server.handlers import nodes
     from tools import node_invoke as transport
@@ -214,11 +216,58 @@ def test_foreground_http_rejects_raw_and_replayed_invokes(monkeypatch):
         return result
 
     monkeypatch.setattr(transport, "_api_request", request)
-    params = {"action": "click", "coordinate": [7, 8], "delivery_mode": "foreground", "usage_session": "owner"}
+    params = {**action, "delivery_mode": "foreground", "usage_session": "owner"}
     raw = transport.node_invoke("dev-win01", "computer.cua", params)
     assert json.loads(raw)["error"]["code"] == "foreground_approval_required"
+    if action["action"] == "bring_to_front":
+        for mode in ({}, {"delivery_mode": "background"}):
+            raw = transport.node_invoke("dev-win01", "computer.cua", {**action, **mode})
+            assert json.loads(raw)["error"]["code"] == "foreground_approval_required"
     assert json.loads(transport.invoke_approved_foreground_input("dev-win01", params))["ok"]
     assert len(calls) == 1 and calls[0]["params"] == params
+
+
+@pytest.mark.parametrize("now_hwnd", [2, 9, None])
+def test_node_focus_requires_capture_and_owner_and_verifies_exact_hwnd(now_hwnd):
+    calls = []
+    owner = "other-turn"
+
+    async def usage_status(_):
+        return {"state": "HermesUses", "hermes_session": owner}
+
+    class Driver(CuaHandler):
+        async def _check(self, tool, required):
+            assert tool in {"get_window_state", "bring_to_front"}
+            return {"tree_format": {}}
+
+        async def _call(self, tool, args):
+            calls.append((tool, args))
+            if tool == "get_window_state":
+                return {"success": True, "elements": []}
+            return {"success": True, "previous_fg_hwnd": 9, "now_fg_hwnd": now_hwnd}
+
+    async def run():
+        nonlocal owner
+        handler = Driver(usage_status=usage_status)
+        target = {"session": "test-scope", "pid": 1, "window_id": 2}
+        focus = {**target, "action": "bring_to_front", "delivery_mode": "foreground", "usage_session": "this-turn"}
+        assert not (await handler(focus))["success"]
+        assert (await handler({**target, "action": "capture", "mode": "ax"}))["success"]
+        calls.clear()
+        assert (await handler(focus))["code"] == "desktop_usage_required"
+        owner = "this-turn"
+        assert not (await handler({**focus, "delivery_mode": "background"}))["success"]
+        assert not (await handler({**focus, "keys": "Enter"}))["success"]
+        assert not calls
+        result = await handler(focus)
+        assert calls == [("bring_to_front", target)]
+        assert result["success"] is (now_hwnd == 2)
+        if now_hwnd == 2:
+            assert result["verified"] and result["previous_fg_hwnd"] == 9
+        else:
+            assert result["code"] == "foreground_target_not_active"
+
+    asyncio.run(run())
 
 
 @pytest.mark.parametrize("action,tool,fields", [
