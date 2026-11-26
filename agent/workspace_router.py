@@ -11,7 +11,7 @@ Target tools: read_file, write_file, patch, search_files, terminal, execute_code
 import json
 import logging
 import os
-from typing import Any, Dict, Optional
+from typing import Any, Optional
 
 from agent.workspace_manager import get_workspace_manager
 
@@ -84,7 +84,7 @@ def _get_node_for_workspace(workspace_name: str) -> Optional[str]:
     return None
 
 
-def should_route_to_node(tool_name: str, _params: Optional[Dict] = None) -> Optional[str]:
+def should_route_to_node(tool_name: str, _params: Optional[dict] = None) -> Optional[str]:
     """
     In replace mode: if active workspace is non-default, route ALL workspace
     tools to that workspace's node. No path checks, no tool checks.
@@ -103,7 +103,7 @@ def should_route_to_node(tool_name: str, _params: Optional[Dict] = None) -> Opti
     return node_id
 
 
-def route_tool_call(tool_name: str, params: Dict[str, Any], **_kwargs) -> Optional[str]:
+def route_tool_call(tool_name: str, params: dict[str, Any], **_kwargs) -> Optional[str]:
     """
     Route a tool call to the active workspace's node.
     Returns JSON result string if routed, None for local execution.
@@ -237,7 +237,7 @@ def route_tool_call(tool_name: str, params: Dict[str, Any], **_kwargs) -> Option
     return None
 
 
-def _route_execute_code(node_id: str, params: Dict[str, Any]) -> str:
+def _route_execute_code(node_id: str, params: dict[str, Any]) -> str:
     """Route execute_code to a remote node."""
     import uuid
 
@@ -316,7 +316,7 @@ def _remote_execute_code_env_prelude() -> str:
     )
 
 
-def _get_remote_passthrough_env() -> Dict[str, str]:
+def _get_remote_passthrough_env() -> dict[str, str]:
     """Return explicitly allowlisted host env vars for remote tool execution."""
     _load_parent_dotenv_for_remote_execute_code()
     try:
@@ -347,7 +347,7 @@ def _with_remote_terminal_env_prelude(node_id: str, cmd: str) -> str:
     return "; ".join(assignments + [cmd])
 
 
-def get_routing_info(tool_name: str, _params: Optional[Dict] = None) -> Dict[str, Any]:
+def get_routing_info(tool_name: str, _params: Optional[dict] = None) -> dict[str, Any]:
     """Return routing information for debugging."""
     workspace = _resolve_workspace()
     node_id = should_route_to_node(tool_name)
