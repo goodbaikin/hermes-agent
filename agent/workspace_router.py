@@ -225,9 +225,10 @@ def route_tool_call(tool_name: str, params: dict[str, Any], **_kwargs) -> Option
 
         elif tool_name in {"computer_use", "node_computer_use"}:
             from tools.node_computer_use import computer_use
-            if params.get("node_id", node_id) != node_id:
+            target = params.get("node_id", node_id)
+            if tool_name == "computer_use" and target != node_id:
                 return json.dumps({"success": False, "code": "node_target_mismatch"})
-            return computer_use(**{**params, "node_id": node_id},
+            return computer_use(**{**params, "node_id": target},
                                 session_id=_kwargs.get("session_id") or _kwargs.get("task_id"))
 
     except Exception as e:

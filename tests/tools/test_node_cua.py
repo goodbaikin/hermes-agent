@@ -199,10 +199,47 @@ def test_legacy_and_workspace_target_guard(monkeypatch):
     for action in sorted(adapter.VALID_ACTIONS):
         assert json.loads(router.route_tool_call("computer_use", {"action": action, "x": 5, "y": 6}))["success"]
     assert all(c[0:2] == ("main", "computer.use") and c[2]["x"] == 5 for c in calls)
-    mismatch = json.loads(router.route_tool_call("node_computer_use", {"action": "capture", "node_id": "other"}))
-    assert mismatch["code"] == "node_target_mismatch"
+    mismatch = router.route_tool_call("computer_use", {"action": "screenshot", "node_id": "other"})
+    assert mismatch is not None
+    assert json.loads(mismatch)["code"] == "node_target_mismatch"
     assert len(calls) == len(adapter.VALID_ACTIONS)
     assert json.loads(registry.dispatch("node_computer_use", {"action": "capture", "backend": "cua", "node_id": "main"}))["code"] == "remote_session_required"
+
+
+def test_explicit_remote_desktop_target_overrides_replace_workspace(tmp_path, monkeypatch):
+    from agent.workspace_router import should_route_to_node
+    from model_tools import handle_function_call
+
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path))
+    (tmp_path / "config.yaml").write_text(
+        "workspace_mode: replace\nactive_workspace: dev\nworkspaces:\n  dev:\n    node_id: dev-win01\n",
+        encoding="utf-8",
+    )
+    calls = []
+
+    def invoke(node_id, command, params, *, timeout_ms):
+        calls.append((node_id, command, params["session"]))
+        reply = {"ok": True, "payload": {"success": True}} if node_id != "offline" else {
+            "ok": False, "error": {"message": "Node offline not connected"},
+        }
+        return json.dumps(reply)
+
+    monkeypatch.setattr(adapter, "node_invoke", invoke)
+    request = {"action": "list_windows", "backend": "cua"}
+    for selection in ({"node_id": "main"}, {}, {"node_id": "dev-win01"}):
+        result = handle_function_call("node_computer_use", {**request, **selection}, task_id="desktop")
+        assert json.loads(result)["success"]
+    assert [(node, command) for node, command, _ in calls] == [
+        ("main", "computer.cua"), ("dev-win01", "computer.cua"), ("dev-win01", "computer.cua"),
+    ]
+    assert calls[0][2] != calls[1][2] == calls[2][2]
+    assert should_route_to_node("terminal") == "dev-win01"
+    result = handle_function_call("node_computer_use", {**request, "node_id": "offline"}, task_id="desktop")
+    assert json.loads(result)["error"] == "Node offline not connected"
+    for invalid in ("local", "main/../../dev-win01", " main ", ""):
+        result = handle_function_call("node_computer_use", {**request, "node_id": invalid}, task_id="desktop")
+        assert json.loads(result)["code"] == "invalid_desktop_node"
+    assert [node for node, _, _ in calls[3:]] == ["offline"]
 
 
 def test_remote_capture_is_local_image_without_base64_history(tmp_path, monkeypatch):
