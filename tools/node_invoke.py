@@ -89,7 +89,7 @@ _foreground_receipts = {}
 _foreground_lock = threading.Lock()
 
 
-def invoke_approved_foreground_key(node_id, params):
+def invoke_approved_foreground_input(node_id, params):
     receipt = secrets.token_urlsafe(32)
     with _foreground_lock:
         _foreground_receipts[receipt] = (node_id, params.copy())

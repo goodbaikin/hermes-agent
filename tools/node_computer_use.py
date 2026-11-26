@@ -17,21 +17,25 @@ import uuid
 from typing import Any
 
 from tools.computer_use.schema import COMPUTER_USE_SCHEMA
+from tools.node_invoke import invoke_approved_foreground_input, node_invoke
 from tools.registry import registry
 
-CUA_ACTIONS = {"capture", "click", "double_click", "right_click", "type", "key", "scroll", "list_apps", "list_windows", "end_session"}
+CUA_INPUT_ACTIONS = {"click", "double_click", "right_click", "type", "key", "scroll"}
+CUA_ACTIONS = CUA_INPUT_ACTIONS | {"capture", "list_apps", "list_windows", "end_session"}
 USAGE_ACTIONS = {"acquire", "release"}
 
-from tools.node_invoke import invoke_approved_foreground_key, node_invoke
+def _approve_foreground_input(node_id, pid, window_id, action, keys=None):
+    from tools.approval import _approved, _run_approval_gate
+    from tools.approval_context import _get_approval_mode
 
-
-def _approve_foreground_key(node_id, pid, window_id):
-    from tools.approval import _run_approval_gate
-
+    # Honor the explicit profile setting, not YOLO, heuristics, or unattended approval.
+    if _get_approval_mode() == "off":
+        return _approved()
+    operation = f"key {json.dumps(keys[:80])}" if action == "key" and isinstance(keys, str) else action
     return _run_approval_gate(
-        pattern_key="node-cua:foreground-enter", description="Press Enter once in the foreground on a remote node",
-        display_target=f"{node_id}: Enter (PID {pid}, window {window_id})",
-        autoapprove_log_prefix="Remote foreground key", human_only=True,
+        pattern_key=f"node-cua:foreground:{action}", description="Run one foreground input on a remote node",
+        display_target=f"{node_id}: {operation} (PID {pid}, window {window_id})",
+        autoapprove_log_prefix="Remote foreground input", human_only=True,
     )
 
 
@@ -113,26 +117,25 @@ def computer_use(
     if action not in (CUA_ACTIONS if backend == "cua" else VALID_ACTIONS):
         return json.dumps({"error": f"Unknown action: {action}"}, ensure_ascii=False)
 
-    enter = action == "key" and isinstance(keys, str) and keys.lower() == "enter"
-    if kwargs.get("delivery_mode") is None and backend == "cua" and enter:
+    if kwargs.get("delivery_mode") is None and backend == "cua" and action in CUA_INPUT_ACTIONS:
         kwargs["delivery_mode"] = "foreground"
     foreground = kwargs.get("delivery_mode") == "foreground"
     usage_session = None
     if foreground:
         pid, window_id = kwargs.get("pid"), kwargs.get("window_id")
-        if (backend != "cua" or not enter
+        if (backend != "cua" or action not in CUA_INPUT_ACTIONS
                 or not node_id or node_id == "local" or not session_id
                 or any(type(v) is not int or v <= 0 for v in (pid, window_id))
                 or kwargs.get("bring_to_front") or kwargs.get("raise_window")):
-            return json.dumps({"success": False, "code": "foreground_enter_only",
-                               "error": "Use Cua key Enter with an exact remote pid/window_id; no automatic focus"})
+            return json.dumps({"success": False, "code": "foreground_target_required",
+                               "error": "Use a Cua input action with an exact remote pid/window_id"})
         if usage is None:
             return json.dumps({"success": False, "code": "desktop_usage_required"})
         failure = usage.before_action(node_id, require_owner=True)
         if failure is not None:
             return json.dumps(failure, ensure_ascii=False)
         usage_session = usage.session
-        approval = _approve_foreground_key(node_id, pid, window_id)
+        approval = _approve_foreground_input(node_id, pid, window_id, action, keys)
         if not approval.get("approved"):
             return json.dumps({"success": False, "code": "foreground_approval_required",
                                "error": approval.get("message")}, ensure_ascii=False)
@@ -162,7 +165,7 @@ def computer_use(
             params["session"] = "hermes-" + hashlib.sha256(
                 json.dumps([node_id, session_id]).encode()).hexdigest()[:24]
         if foreground:
-            result_str = invoke_approved_foreground_key(node_id, {**params, "usage_session": usage_session})
+            result_str = invoke_approved_foreground_input(node_id, {**params, "usage_session": usage_session})
         elif backend == "cua":
             result_str = node_invoke(node_id, "computer.cua", params, timeout_ms=150000)
         else:
@@ -195,15 +198,14 @@ registry.register(
     toolset="node",
     schema={
         "name": "node_computer_use",
-        "description": "Remote desktop control. For verification, acquire waits internally for the node and starts turn-scoped automatic renewal; release ends it. Acquire before launching a game. No model polling is needed; interruption, timeout, or unknown state returns failure. Legacy coordinate actions may move focus; backend=cua requires a running driver. Enter defaults to Windows foreground input with an already-front target and one-time user approval; other Cua inputs remain background-only. Capture exact pid/window_id before using an element_token; delivery is not proof of task success. No backend fallback.",
+        "description": "Remote desktop control. Acquire waits internally and renews desktop ownership for the turn; release ends it. Acquire before launching a game or sending foreground input. No model polling is needed. Cua input defaults to foreground and may change focus; each action requires user approval unless the profile disables approvals. Use delivery_mode=background explicitly to opt out. Capture the exact pid/window_id before input. Delivery is not proof of task success. No backend fallback.",
         "parameters": {
             "type": "object",
             "properties": {
                 **{k: COMPUTER_USE_SCHEMA["parameters"]["properties"][k]
                    for k in ("pid", "window_id", "mode", "coordinate", "capture_after")},
                 "delivery_mode": {"type": "string", "enum": ["background", "foreground"],
-                                  "description": "Cua Enter defaults to foreground on Windows. Explicit background "
-                                                 "keeps background delivery; other Cua inputs are background-only."},
+                                  "description": "Cua input defaults to foreground; use background explicitly to opt out."},
                 "backend": {"type": "string", "enum": ["legacy", "cua"], "default": "legacy"},
                 "element_token": {"type": "string", "description": "Opaque token from the latest Cua capture; never invent a token or use a bare index."},
                 "action": {
