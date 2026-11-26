@@ -1,6 +1,7 @@
 """Desktop ownership waits run inside one tool, never as model polling turns."""
 import contextvars
 import json
+import sys
 import threading
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -143,6 +144,59 @@ def test_human_return_prevents_further_gui_actions(monkeypatch):
         node.idle = 1000
         assert json.loads(adapter.computer_use("screenshot", node_id="main"))["code"] == "desktop_usage_lost"
         gui.assert_not_called()
+
+
+def test_overlay_interrupt_does_not_wait_or_send_followup_input(monkeypatch):
+    node = Node()
+    node.idle = 1000
+    overlay = Mock(visible_for=Mock(return_value=True))
+    node.activity = NodeActivity(SimpleNamespace(snapshot=lambda: (node.idle, None)),
+                                 display_probe=lambda: ([], None), takeover_overlay=overlay)
+    monkeypatch.setattr(usage, "node_invoke", node.rpc)
+    gui = Mock()
+    monkeypatch.setattr(adapter, "node_invoke", gui)
+    with usage.desktop_usage_scope(agent()) as scope:
+        assert scope.acquire("main", 0)["success"]
+        overlay.show.call_args.args[0].set()
+        result = json.loads(adapter.computer_use("key", keys="Home", node_id="main"))
+        assert result["code"] == "desktop_usage_lost" and result["reason"] == "human_takeover"
+        gui.assert_not_called()
+        retry = scope.acquire("main", 3600)
+        assert retry["code"] == "desktop_usage_interrupted"
+        assert node.calls.count("begin") == 2
+
+
+@pytest.mark.platforms("windows")
+def test_native_overlay_shows_without_activating_and_hides_on_release():
+    import ctypes as ct
+    from ctypes import wintypes as w
+
+    from node_client.node_takeover_overlay import WindowsTakeoverOverlay
+    from tests.waiting import wait_until
+
+    assert sys.platform == "win32"
+    u = ct.WinDLL("user32", use_last_error=True)
+    u.GetForegroundWindow.restype = w.HWND
+    foreground = u.GetForegroundWindow()
+    if not foreground:
+        pytest.skip("interactive Windows desktop required")
+    u.FindWindowW.argtypes = (w.LPCWSTR, w.LPCWSTR)
+    u.FindWindowW.restype = w.HWND
+    u.IsWindowVisible.argtypes = (w.HWND,)
+    u.IsWindowVisible.restype = w.BOOL
+    ticket = threading.Event()
+    overlay = WindowsTakeoverOverlay()
+    try:
+        overlay.show(ticket)
+        wait_until(lambda: overlay.visible_for(ticket), timeout=3)
+        button = u.FindWindowW(None, "Hermes 中断")
+        assert button and u.IsWindowVisible(button)
+        assert u.GetForegroundWindow() == foreground
+        overlay.show(None)
+        wait_until(lambda: not u.IsWindowVisible(button), timeout=3)
+        assert not overlay.visible_for(ticket)
+    finally:
+        overlay.close()
 
 
 def test_release_and_exception_cleanup(monkeypatch):
