@@ -79,6 +79,8 @@ class DesktopUsage:
                     self._call(node, "end")
                     break
                 return result
+            if result.get("code") == "desktop_usage_interrupted":
+                return result  # An explicit local handoff is not a busy desktop to wait out.
             if result.get("code") == "desktop_usage_unavailable":
                 self._call(node, "end")  # Unknown acquire outcome; never execute GUI input.
                 return result
