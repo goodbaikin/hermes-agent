@@ -46,7 +46,7 @@ def test_coordinate_scroll_is_not_silently_delivered():
             super().__init__()
             self.calls = []
         async def _check(self, tool, required):
-            return {'tree_format': {}}
+            return {'tree_format': {}, 'target': {}, 'delivery_mode': {'enum': ['background']}}
         async def _call(self, tool, args):
             self.calls.append((tool, args))
             return {'success': True, 'screenshot_png_b64': 'image', 'elements': [{'element_token': 'snapshot:1'}]}
@@ -69,7 +69,9 @@ def test_coordinate_scroll_is_not_silently_delivered():
     (True, True, None),
 ])
 @pytest.mark.parametrize("delivery", [{}, {"delivery_mode": "foreground"}])
-def test_foreground_key_requires_approval_and_current_lease(monkeypatch, decision, owner_after, expected, delivery):
+@pytest.mark.parametrize("action", [{"action": "key", "keys": "Ctrl+Enter"},
+                                   {"action": "click", "coordinate": [20, 30]}])
+def test_foreground_input_requires_approval_and_current_lease(monkeypatch, decision, owner_after, expected, delivery, action):
     from types import SimpleNamespace
     from tools import node_desktop_usage
 
@@ -83,34 +85,69 @@ def test_foreground_key_requires_approval_and_current_lease(monkeypatch, decisio
 
     monkeypatch.setattr(node_desktop_usage, "current_usage", lambda: SimpleNamespace(
         session="turn-owner", before_action=before_action))
-    monkeypatch.setattr(adapter, "_approve_foreground_key", lambda *a: {"approved": decision})
-    monkeypatch.setattr(adapter, "invoke_approved_foreground_key", lambda node, params: (
+    monkeypatch.setattr(adapter, "_approve_foreground_input", lambda *a: {"approved": decision})
+    monkeypatch.setattr(adapter, "invoke_approved_foreground_input", lambda node, params: (
         dispatched.append((node, params)) or json.dumps({"ok": True, "payload": {"success": True}})))
-    params = {"action": "key", "keys": "Enter", "backend": "cua", "node_id": "dev-win01",
-              "pid": 12, "window_id": 34, **delivery}
+    params = {"backend": "cua", "node_id": "dev-win01", "pid": 12, "window_id": 34, **action, **delivery}
     raw = registry.dispatch("node_computer_use", params, task_id="a")
     assert isinstance(raw, str)
     result = json.loads(raw)
     assert result.get("code") == expected
     assert len(dispatched) == (expected is None)
     if dispatched:
-        assert dispatched[0][1]["usage_session"] == "turn-owner"
-    raw = registry.dispatch("node_computer_use", {**params, "keys": "Ctrl+Enter",
-                                                   "delivery_mode": "foreground"}, task_id="a")
-    assert isinstance(raw, str) and json.loads(raw)["code"] == "foreground_enter_only"
+        node, forwarded = dispatched[0]
+        assert node == "dev-win01"
+        assert forwarded["delivery_mode"] == "foreground" and forwarded["usage_session"] == "turn-owner"
+        assert all(forwarded[k] == v for k, v in action.items())
+    raw = registry.dispatch("node_computer_use", {**params, "window_id": 0}, task_id="a")
+    assert isinstance(raw, str) and json.loads(raw)["code"] == "foreground_target_required"
 
 
-@pytest.mark.parametrize("keys,mode", [("Escape", {}), ("Enter", {"delivery_mode": "background"})])
-def test_remote_background_input_remains_available(monkeypatch, keys, mode):
+@pytest.mark.parametrize("action", [{"action": "key", "keys": "Escape"},
+                                   {"action": "click", "coordinate": [20, 30]}])
+def test_remote_background_input_remains_available(monkeypatch, action):
     calls = []
     monkeypatch.setattr(adapter, "node_invoke", lambda node, command, params, **kw: (
         calls.append((command, params)) or json.dumps({"ok": True, "payload": {"success": True}})))
-    args = {"action": "key", "keys": keys, "backend": "cua", "node_id": "dev-win01",
-            "pid": 12, "window_id": 34, **mode}
+    args = {"backend": "cua", "node_id": "dev-win01", "pid": 12, "window_id": 34,
+            "delivery_mode": "background", **action}
     raw = registry.dispatch("node_computer_use", args, task_id="a")
     assert isinstance(raw, str) and json.loads(raw)["success"]
     assert len(calls) == 1 and calls[0][0] == "computer.cua"
     assert calls[0][1].get("delivery_mode", "background") == "background"
+
+
+@pytest.mark.parametrize("mode,owns_desktop,expected", [
+    ("off", True, None),
+    ("off", False, "desktop_usage_lost"),
+    ("smart", True, "foreground_approval_required"),
+    ("manual", True, "foreground_approval_required"),
+])
+def test_foreground_input_respects_profile_approval_mode(tmp_path, monkeypatch, mode, owns_desktop, expected):
+    from types import SimpleNamespace
+    from tools import approval, node_desktop_usage
+
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path))
+    (tmp_path / "config.yaml").write_text(f'approvals:\n  mode: "{mode}"\n', encoding="utf-8")
+    monkeypatch.setattr(approval, "_presence", lambda cb: (None, False, False, False))
+    monkeypatch.setattr(approval, "_gateway_notify_cb", lambda _: None)
+    checks, calls = [], []
+
+    def before_action(node, *, require_owner=False):
+        checks.append((node, require_owner))
+        return None if owns_desktop else {"success": False, "code": "desktop_usage_lost"}
+
+    monkeypatch.setattr(node_desktop_usage, "current_usage", lambda: SimpleNamespace(
+        session="turn-owner", before_action=before_action))
+    monkeypatch.setattr(adapter, "invoke_approved_foreground_input", lambda node, params: (
+        calls.append((node, params["pid"], params["window_id"], params["usage_session"]))
+        or json.dumps({"ok": True, "payload": {"success": True}})))
+    request = {"action": "key", "keys": "Home", "backend": "cua", "node_id": "main", "pid": 12, "window_id": 34}
+    raw = registry.dispatch("node_computer_use", request, task_id="a")
+    assert isinstance(raw, str)
+    assert json.loads(raw).get("code") == expected
+    assert calls == ([("main", 12, 34, "turn-owner")] if expected is None else [])
+    assert checks == [("main", True)] * (2 if expected is None else 1)
 
 
 def test_foreground_approval_never_uses_automatic_consent(monkeypatch):
@@ -118,14 +155,14 @@ def test_foreground_approval_never_uses_automatic_consent(monkeypatch):
 
     monkeypatch.setattr(approval, "_yolo_active", lambda: True)
     monkeypatch.setattr(approval, "_presence", lambda cb: (None, False, False, False))
-    assert not adapter._approve_foreground_key("dev-win01", 1, 2)["approved"]
+    assert not adapter._approve_foreground_input("dev-win01", 1, 2, "key")["approved"]
     monkeypatch.setattr(approval, "_presence", lambda cb: (None, True, False, False))
     monkeypatch.setattr(approval, "_present_with_selected_transport", lambda **kw: (None, None))
     def prompt(*args, **kwargs):
         assert not kwargs["allow_permanent"] and not kwargs["allow_session"]
         return "once"
     monkeypatch.setattr(approval, "prompt_dangerous_approval", prompt)
-    assert adapter._approve_foreground_key("dev-win01", 1, 2)["approved"]
+    assert adapter._approve_foreground_input("dev-win01", 1, 2, "click")["approved"]
 
 
 def test_foreground_approval_uses_standalone_run_notifier(monkeypatch):
@@ -143,7 +180,7 @@ def test_foreground_approval_uses_standalone_run_notifier(monkeypatch):
         return {"choice": "once", "reason": None, "resolved": True}
 
     monkeypatch.setattr(approval, "_await_gateway_decision", decide)
-    assert adapter._approve_foreground_key("dev-win01", 1, 2)["approved"]
+    assert adapter._approve_foreground_input("dev-win01", 1, 2, "key")["approved"]
 
 
 def test_foreground_http_rejects_raw_and_replayed_invokes(monkeypatch):
@@ -177,14 +214,66 @@ def test_foreground_http_rejects_raw_and_replayed_invokes(monkeypatch):
         return result
 
     monkeypatch.setattr(transport, "_api_request", request)
-    params = {"action": "key", "keys": "Enter", "delivery_mode": "foreground", "usage_session": "owner"}
+    params = {"action": "click", "coordinate": [7, 8], "delivery_mode": "foreground", "usage_session": "owner"}
     raw = transport.node_invoke("dev-win01", "computer.cua", params)
     assert json.loads(raw)["error"]["code"] == "foreground_approval_required"
-    assert json.loads(transport.invoke_approved_foreground_key("dev-win01", params))["ok"]
+    assert json.loads(transport.invoke_approved_foreground_input("dev-win01", params))["ok"]
     assert len(calls) == 1 and calls[0]["params"] == params
 
 
-def test_node_foreground_checks_target_capture_and_owner_before_native_input(monkeypatch):
+@pytest.mark.parametrize("action,tool,fields", [
+    ({"action": "key", "keys": "Home"}, "press_key", {"key": "home"}),
+    ({"action": "key", "keys": "Ctrl+Esc"}, "hotkey", {"keys": ["ctrl", "escape"]}),
+    ({"action": "click", "coordinate": [20, 30]}, "click", {"x": 20, "y": 30}),
+    ({"action": "double_click", "coordinate": [20, 30]}, "double_click", {"x": 20, "y": 30}),
+    ({"action": "right_click", "coordinate": [20, 30]}, "right_click", {"x": 20, "y": 30}),
+    ({"action": "type", "coordinate": [20, 30], "text": "test"}, "type_text", {"x": 20, "y": 30, "text": "test"}),
+    ({"action": "scroll", "direction": "down"}, "scroll", {"direction": "down", "amount": 3}),
+])
+def test_node_forwards_exact_foreground_input(action, tool, fields):
+    sent = []
+    owner = "other-turn"
+    modes = ["background", "foreground"]
+    target = (dict(pid=1, window_id=2) if tool in {"double_click", "right_click"}
+              else {"target": {"kind": "window", "pid": 1, "window_id": 2}})
+
+    async def usage_status(_):
+        return {"state": "HermesUses", "hermes_session": owner}
+
+    class Driver(CuaHandler):
+        async def _run(self, *args):
+            verb, name, *payload = args
+            if verb == "describe":
+                props = ({k: {} for k in ("pid", "window_id", "session", "include_screenshot", "tree_format")}
+                         if name == "get_window_state" else
+                         {**{k: {} for k in ("session", *target, *fields)}, "delivery_mode": {"enum": modes}})
+                return 0, "name: " + name + "\ninput_schema:\n" + json.dumps({"properties": props}), ""
+            if name != "get_window_state":
+                sent.append((name, json.loads(payload[0])))
+            return 0, json.dumps({"screenshot_png_b64": "image", "elements": []}), ""
+
+    async def run():
+        nonlocal owner
+        driver = Driver(usage_status=usage_status)
+        window = {"session": "driver-session", "pid": 1, "window_id": 2}
+        request = {**window, **action, "delivery_mode": "foreground", "usage_session": "this-turn"}
+        assert not (await driver(request))["success"]
+        assert (await driver({**window, "action": "capture"}))["success"]
+        assert (await driver(request))["code"] == "desktop_usage_required"
+        owner = "this-turn"
+        modes.remove("foreground")
+        result = await driver(request)
+        assert not result["success"] and "does not advertise foreground delivery" in result["error"]
+        assert not sent
+        modes.append("foreground")
+        assert (await driver(request))["capture"]["success"]
+        assert sent == [(tool, {"delivery_mode": "foreground", "session": "driver-session", **target, **fields})]
+
+    asyncio.run(run())
+
+
+@pytest.mark.platforms("windows")
+def test_node_foreground_checks_target_capture_and_owner_before_native_enter(monkeypatch):
     from node_client import cua_handler
 
     calls, owner = [], "other-turn"

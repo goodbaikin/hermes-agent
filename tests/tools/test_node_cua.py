@@ -163,6 +163,8 @@ else:
     base = {"node_id": "main", "backend": "cua", "pid": 42, "window_id": 99}
 
     def call(action, session="a", **params):
+        if action in {"click", "type"}:
+            params.setdefault("delivery_mode", "background")
         return json.loads(registry.dispatch("node_computer_use", {**base, "action": action, **params}, task_id=session))
 
     first = call("capture")

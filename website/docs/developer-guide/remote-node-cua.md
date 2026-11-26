@@ -22,17 +22,17 @@ the same node ID for acquire, capture, input, and release. The target must be
 connected and advertise the selected backend; there is no fallback to another
 node. This does not move file or terminal work.
 The trusted tool context supplies the session, never a model-selected public label.
-Remote Cua uses background input for actions without a foreground route. It
-refuses unsupported schemas, stale or wrong-scope handles, missing drivers, and
-legacy pixel parameters. There is no automatic fallback.
-`key` with `keys=Enter` defaults to foreground input on Windows via the Hermes
-tool; specify `delivery_mode=background` to opt out. Acquire the desktop and
-capture the exact target in the same turn;
-the window must already be in front when the node sends Enter. The request
-requires one live human approval, even if ordinary approvals are disabled.
+Remote Cua defaults to foreground for keys, clicks (including double and right
+clicks), text, and scrolling. Specify `delivery_mode=background` to opt out.
+Acquire the desktop and capture the exact target in the same turn. The driver
+may bring that window forward for input. On Windows, a bare Enter uses a native
+held keypress and requires the target to already be in front. A live human
+must approve each foreground action unless the calling profile explicitly uses
+`approvals.mode: off`. That setting applies to all tool approvals in the profile;
+YOLO, smart, and unattended approval modes do not bypass this prompt.
 Generic node RPC cannot request it; the API consumes a one-use receipt from the
-approved tool call in the same API process. Non-Windows nodes, other keys,
-other windows and automatic focus changes are not supported by this route.
+approved tool call in the same API process. The node rejects stale or wrong-scope
+handles, unsupported delivery modes, and legacy pixel parameters without fallback.
 Every delivered input returns raw `action_result` and a fresh exact-window
 `capture`; inspect its postcondition before retrying. `verified=false` and
 `effect=unverifiable` are preserved, not promoted to task success.
