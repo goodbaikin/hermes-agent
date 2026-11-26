@@ -27,8 +27,11 @@ clicks), text, and scrolling. Specify `delivery_mode=background` to opt out.
 Acquire the desktop and capture the exact target in the same turn. The driver
 may bring that window forward temporarily for input. To leave a window in front
 on Windows without sending a key or click, use `action=bring_to_front` with its
-captured `pid` and `window_id`. The operation succeeds only if the driver
-confirms the requested HWND became foreground. To switch away and back, capture
+captured `pid` and `window_id`. The node checks the Windows foreground window
+for up to about 250 ms after the driver returns, even if it reports failure.
+It returns `requested_target`, `foreground_target`, and the original
+`driver_result`. Success requires the observed PID and HWND to match; focus
+is never retried. To switch away and back, capture
 both windows and issue one `bring_to_front` operation per target. On Windows, a
 bare Enter uses a native held keypress and requires the target to already be in
 front. A live human must approve each foreground action unless the calling
@@ -39,10 +42,14 @@ Generic node RPC cannot request it; the API consumes a one-use receipt from the
 approved tool call in the same API process. The node rejects stale or wrong-scope
 handles, unsupported delivery modes, and legacy pixel parameters without fallback.
 Every delivered input returns raw `action_result` and a fresh exact-window
-`capture`; inspect its postcondition before retrying. `verified=false` and
-`effect=unverifiable` are preserved, not promoted to task success.
-Captures retain driver `elements`; `mode=ax` omits pixels. PNG captures up to
-5 MiB are staged under the active profile's `cache/node-media/` directory.
+`capture`; check the expected screen transition before retrying. `verified=false`
+and `effect=unverifiable` are preserved, not promoted to task success.
+`mode=vision` requests pixels without walking the accessibility tree, for both
+explicit capture and post-input readback. It returns no element tokens and
+does not silently fall back to a tree walk if the driver lacks this mode.
+`mode=som` (default) requests both pixels and elements; `mode=ax` omits pixels.
+PNG captures up to 5 MiB are staged under the active profile's
+`cache/node-media/` directory.
 The tool returns `screenshot_path` instead of base64, allowing local vision
 and an explicit `MEDIA:/path` reply without inflating model history.
 This route does not synthesize numbered screenshot overlays or run another model.
