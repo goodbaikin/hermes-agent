@@ -15,7 +15,12 @@ plus `--allow-cua --cua-driver C:\absolute\path\cua-driver.exe`.
 The node tool is now unambiguously `node_computer_use`; legacy action names and
 absolute coordinates still use `backend=legacy` (default, potentially foreground).
 For Cua, use `backend=cua`, `node_id=main`, `list_windows`, then `capture` with exact
-`pid`/`window_id`; use its opaque `element_token` for `click`/`type`.
+`pid`/`window_id`; use its opaque `element_token` for `click`/`type`. An explicit
+`node_id` on `node_computer_use` selects only that desktop, even in workspace
+replace mode. Omit it to use the active workspace's node in replace mode. Pass
+the same node ID for acquire, capture, input, and release. The target must be
+connected and advertise the selected backend; there is no fallback to another
+node. This does not move file or terminal work.
 The trusted tool context supplies the session, never a model-selected public label.
 Remote Cua uses background input for actions without a foreground route. It
 refuses unsupported schemas, stale or wrong-scope handles, missing drivers, and

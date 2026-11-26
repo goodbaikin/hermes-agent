@@ -2,8 +2,8 @@
 Node Computer Use Tool — Remote desktop control via node operations.
 
 Provides computer_use functionality for remote nodes (Windows/Linux/macOS)
-through the node_invoke API. In workspace replace mode, calls are automatically
-routed to the active workspace's node.
+through the node_invoke API. In workspace replace mode, the active workspace's
+node is the default unless node_computer_use names a remote node explicitly.
 
 The distinct node_computer_use registration preserves legacy coordinate actions;
 backend=cua explicitly selects the standalone Cua transport.
@@ -12,6 +12,7 @@ backend=cua explicitly selects the standalone Cua transport.
 import base64
 import hashlib
 import json
+import re
 import uuid
 from typing import Any
 
@@ -95,6 +96,10 @@ def computer_use(
     If node_id is provided (or resolved via workspace routing), the action
     is executed on that remote node via the node_invoke API.
     """
+    if node_id is not None and (
+        not isinstance(node_id, str) or node_id == "local" or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", node_id)
+    ):
+        return json.dumps({"success": False, "code": "invalid_desktop_node", "error": "Specify an exact remote node ID"})
     if backend not in {"legacy", "cua"}:
         return json.dumps({"success": False, "error": "Unsupported computer backend"})
     from tools.node_desktop_usage import current_usage
@@ -227,7 +232,7 @@ registry.register(
                     "items": {"type": "array", "items": {"type": "integer"}},
                     "description": "Regions to black out [[x1,y1,x2,y2], ...]",
                 },
-                "node_id": {"type": "string", "description": "Target node ID (auto-set in replace mode)"},
+                "node_id": {"type": "string", "description": "Exact remote desktop node ID. Overrides the workspace for this call only; omit to use the active workspace's node in replace mode."},
             },
             "required": ["action"],
         },
