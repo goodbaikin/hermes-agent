@@ -587,7 +587,15 @@ async def handle_fork_session(request: web.Request, *, check_auth, ensure_sessio
             user_id=original.get("user_id"),
             parent_session_id=None if message_id else session_id,
             profile=original.get("profile"),
+            profile_name=original.get("profile_name"),
+            cwd=original.get("cwd"),
         )
+        # Carry the title (and its provenance) so the first post-rewind turn does not re-title it.
+        if original.get("title"):
+            db.set_session_title(forked_id, db.get_next_title_in_lineage(original["title"]))
+            title_source = db.get_session_title_source(session_id)
+            if title_source:
+                db.set_session_title_source(forked_id, title_source)
         for message in messages:
             db.append_message(
                 session_id=forked_id,
