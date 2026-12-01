@@ -2,7 +2,7 @@ import json
 import logging
 import time
 import uuid
-from typing import Any, Dict, Optional, Tuple
+from typing import Any, Optional
 from aiohttp import web
 
 from agent.model_metadata import estimate_messages_tokens_rough
@@ -11,7 +11,7 @@ from api_server.media import render_assistant_media
 logger = logging.getLogger(__name__)
 
 
-def _parse_model_config(value: Any) -> Dict[str, Any]:
+def _parse_model_config(value: Any) -> dict[str, Any]:
     if isinstance(value, dict):
         return dict(value)
     if isinstance(value, str) and value.strip():
@@ -23,7 +23,7 @@ def _parse_model_config(value: Any) -> Dict[str, Any]:
     return {}
 
 
-def _normalize_session_record(record: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+def _normalize_session_record(record: dict[str, Any]) -> Optional[dict[str, Any]]:
     if record is None:
         return None
     normalized = dict(record)
@@ -53,7 +53,7 @@ def _normalize_session_record(record: Dict[str, Any]) -> Optional[Dict[str, Any]
     }
 
 
-def _clean_reasoning_config(value: Any) -> Optional[Dict[str, Any]]:
+def _clean_reasoning_config(value: Any) -> Optional[dict[str, Any]]:
     if not isinstance(value, dict):
         return None
     if value.get("enabled") is False:
@@ -62,9 +62,9 @@ def _clean_reasoning_config(value: Any) -> Optional[Dict[str, Any]]:
     return parse_reasoning_effort(str(value.get("effort") or ""))
 
 
-def _clean_model_config(config: Dict[str, Any]) -> Dict[str, Any]:
+def _clean_model_config(config: dict[str, Any]) -> dict[str, Any]:
     allowed = ("model", "provider", "base_url", "api_mode", "provider_label", "resolved_via_alias")
-    cleaned: Dict[str, Any] = {
+    cleaned: dict[str, Any] = {
         key: str(config.get(key) or "").strip()
         for key in allowed
         if str(config.get(key) or "").strip()
@@ -86,7 +86,7 @@ _SECRET_MODEL_CONFIG_KEYS = {
 }
 
 
-def _preserve_session_model_config(value: Any) -> Dict[str, Any]:
+def _preserve_session_model_config(value: Any) -> dict[str, Any]:
     """Keep existing runtime metadata, but never copy credentials."""
     return {
         key: item
@@ -135,9 +135,9 @@ def _lineage_ids(db: Any, session_id: str) -> list[str]:
     return [session_id]
 
 
-def _messages_for_lineage(db: Any, session_id: str, order: str = "asc") -> tuple[list[Dict[str, Any]], list[str]]:
+def _messages_for_lineage(db: Any, session_id: str, order: str = "asc") -> tuple[list[dict[str, Any]], list[str]]:
     ids = _lineage_ids(db, session_id)
-    items: list[Dict[str, Any]] = []
+    items: list[dict[str, Any]] = []
     for sid in ids:
         try:
             items.extend(db.get_messages(sid, order="asc"))
@@ -149,7 +149,7 @@ def _messages_for_lineage(db: Any, session_id: str, order: str = "asc") -> tuple
     return items, ids
 
 
-def _resolve_session_model_config(body: Dict[str, Any], current_session: Optional[Dict[str, Any]] = None) -> Tuple[Optional[str], Optional[Dict[str, Any]], Optional[str]]:
+def _resolve_session_model_config(body: dict[str, Any], current_session: Optional[dict[str, Any]] = None) -> tuple[Optional[str], Optional[dict[str, Any]], Optional[str]]:
     """Resolve a PATCH/POST body into a safe session model override.
 
     Returns (model, model_config, error). api_key is intentionally never stored.
