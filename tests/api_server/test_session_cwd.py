@@ -38,11 +38,8 @@ async def test_create_session_persists_working_directory(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_rewind_fork_keeps_profile_and_working_directory(tmp_path, monkeypatch):
+async def test_rewind_fork_keeps_profile_and_working_directory(tmp_path):
     from api_server.handlers.sessions import handle_fork_session
-
-    # Message dedupe imports agent bootstrap; keep it off the real home.
-    monkeypatch.setattr("pm.environments.activate_dependencies", lambda root: None)
 
     db = SessionDB(tmp_path / "state.db")
     db.create_session("source", "webui", profile_name="work-eng", cwd="/srv/work")
