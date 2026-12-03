@@ -95,6 +95,49 @@ def _preserve_session_model_config(value: Any) -> dict[str, Any]:
     }
 
 
+_PROFILE_DBS: dict[str, Any] = {}
+
+
+def _profile_dbs(db: Any) -> list[Any]:
+    """Read-only DBs of named profiles: their cron jobs write to their own state.db."""
+    from pathlib import Path
+    from hermes_state import SessionDB
+    dbs = []
+    for path in sorted((Path(db.db_path).parent / "profiles").glob("*/state.db")):
+        key = str(path)
+        if key not in _PROFILE_DBS:
+            try:
+                _PROFILE_DBS[key] = SessionDB(db_path=path, read_only=True)
+            except Exception:
+                logger.debug("Failed to open profile SessionDB %s", path, exc_info=True)
+                continue
+        dbs.append(_PROFILE_DBS[key])
+    return dbs
+
+
+def _profile_cron_sessions(db: Any, limit: int) -> list[dict[str, Any]]:
+    items = []
+    for profile_db in _profile_dbs(db):
+        try:
+            items.extend(profile_db.list_sessions_rich(source="cron", limit=limit))
+        except Exception:
+            logger.debug("Failed to list cron sessions in %s", profile_db.db_path, exc_info=True)
+    return items
+
+
+def _db_for_session(db: Any, session_id: str) -> tuple[Any, str]:
+    """The DB holding ``session_id``: default first, then named profiles' cron sessions."""
+    resolved = db.resolve_session_id(session_id) or session_id
+    if db.get_session(resolved) is not None:
+        return db, resolved
+    for profile_db in _profile_dbs(db):
+        candidate = profile_db.resolve_session_id(session_id) or session_id
+        item = profile_db.get_session(candidate)
+        if item is not None and item.get("source") == "cron":
+            return profile_db, candidate
+    return db, resolved
+
+
 def _query_bool(value: Any) -> bool:
     return str(value or "").strip().lower() in {"1", "true", "yes", "on"}
 
@@ -293,6 +336,10 @@ async def handle_list_sessions(request: web.Request, *, check_auth, ensure_sessi
         source = (request.query.get("source") or "").strip() or None
         items = db.list_sessions_rich(source=source, limit=limit, offset=offset)
         total = db.session_count(source=source)
+        if source in (None, "cron") and offset == 0:
+            extra = _profile_cron_sessions(db, limit)
+            total += len(extra)
+            items = sorted(items + extra, key=lambda s: s.get("started_at") or 0, reverse=True)[:limit]
         return web.json_response({
             "items": [_normalize_session_record(item) for item in items],
             "total": total,
@@ -312,8 +359,7 @@ async def handle_get_session(request: web.Request, *, check_auth, ensure_session
         db = ensure_session_db()
         if not db:
             return web.json_response({"error": "Session DB unavailable"}, status=503)
-        session_id = request.match_info.get("session_id", "")
-        resolved = db.resolve_session_id(session_id) or session_id
+        db, resolved = _db_for_session(db, request.match_info.get("session_id", ""))
         item = db.get_session(resolved)
         if not item:
             return web.json_response({"error": "Session not found"}, status=404)
@@ -503,8 +549,7 @@ async def handle_get_session_messages(request: web.Request, *, check_auth, ensur
         db = ensure_session_db()
         if not db:
             return web.json_response({"items": [], "total": 0})
-        session_id = request.match_info.get("session_id", "")
-        resolved = db.resolve_session_id(session_id) or session_id
+        db, resolved = _db_for_session(db, request.match_info.get("session_id", ""))
         if db.get_session(resolved) is None:
             db.ensure_session(resolved, source="web")
         from api_server.utils import _parse_int
@@ -691,8 +736,7 @@ async def handle_session_messages_diff(request: web.Request, *, check_auth, ensu
         db = ensure_session_db()
         if not db:
             return web.json_response({"items": [], "total": 0})
-        session_id = request.match_info.get("session_id", "")
-        resolved = db.resolve_session_id(session_id) or session_id
+        db, resolved = _db_for_session(db, request.match_info.get("session_id", ""))
         if db.get_session(resolved) is None:
             db.ensure_session(resolved, source="web")
 
