@@ -8,7 +8,7 @@ from aiohttp import web
 from aiohttp.test_utils import TestClient, TestServer
 
 from api_server.server import StandaloneAPIServer
-from hermes_state import SessionDB
+from api_server.session_store import ApiSessionDB as SessionDB
 
 
 @pytest.fixture
@@ -111,8 +111,8 @@ def test_standalone_factory_profile_tier_cache_and_wire(backend, monkeypatch, tm
     monkeypatch.setattr(GatewayRunner, "_load_fallback_model", lambda: None)
     monkeypatch.setattr("agent.process_bootstrap.OpenAI", MagicMock())
     monkeypatch.setattr("agent.anthropic_adapter.build_anthropic_client", MagicMock())
-    monkeypatch.setattr("model_tools.get_tool_definitions", lambda **kw: [])
-    monkeypatch.setattr("model_tools.check_toolset_requirements", dict)
+    monkeypatch.setattr("tools.schemas.get_tool_definitions", lambda **kw: [])
+    monkeypatch.setattr("tools.schemas.check_toolset_requirements", dict)
     def construct(**kw):
         agent = AIAgent(**kw, skip_memory=True, skip_context_files=True)
         agent.memory_manager = MagicMock()

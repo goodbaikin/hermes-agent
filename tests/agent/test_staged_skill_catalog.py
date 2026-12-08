@@ -8,7 +8,7 @@ from agent import prompt_builder as pb
 from agent.conversation_loop import _restore_or_build_system_prompt
 from agent.system_prompt import _skills_prompt
 from hermes_constants import reset_hermes_home_override, set_hermes_home_override
-from hermes_state import SessionDB
+from api_server.session_store import ApiSessionDB as SessionDB
 from tools import skills_tool as st
 from tools.registry import registry
 

@@ -11,7 +11,7 @@ from aiohttp import web
 from aiohttp.test_utils import TestClient, TestServer
 
 from api_server.server import StandaloneAPIServer
-from hermes_state import SessionDB
+from api_server.session_store import ApiSessionDB as SessionDB
 
 
 @pytest.mark.asyncio

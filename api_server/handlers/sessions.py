@@ -27,9 +27,7 @@ def _normalize_session_record(record: dict[str, Any]) -> Optional[dict[str, Any]
     if record is None:
         return None
     normalized = dict(record)
-    model_config = _parse_model_config(normalized.get("model_config"))
-    if model_config:
-        normalized["model_config"] = model_config
+    normalized["model_config"] = _parse_model_config(normalized.get("model_config")) or None
     return {
         "id": normalized.get("id") or normalized.get("session_id"),
         "session_id": normalized.get("session_id") or normalized.get("id"),
@@ -101,13 +99,13 @@ _PROFILE_DBS: dict[str, Any] = {}
 def _profile_dbs(db: Any) -> list[Any]:
     """Read-only DBs of named profiles: their cron jobs write to their own state.db."""
     from pathlib import Path
-    from hermes_state import SessionDB
+    from api_server.session_store import ApiSessionDB
     dbs = []
     for path in sorted((Path(db.db_path).parent / "profiles").glob("*/state.db")):
         key = str(path)
         if key not in _PROFILE_DBS:
             try:
-                _PROFILE_DBS[key] = SessionDB(db_path=path, read_only=True)
+                _PROFILE_DBS[key] = ApiSessionDB(db_path=path, read_only=True)
             except Exception:
                 logger.debug("Failed to open profile SessionDB %s", path, exc_info=True)
                 continue
@@ -464,15 +462,7 @@ async def handle_update_session(request: web.Request, *, check_auth, ensure_sess
             if current is None:
                 return web.json_response({"error": "Session not found"}, status=404)
             profile = str(body.get("profile") or "").strip() or None
-
-            def _do_profile(conn):
-                cur = conn.execute(
-                    "UPDATE sessions SET profile = ? WHERE id = ?",
-                    (profile, resolved),
-                )
-                return cur.rowcount
-
-            ok = (db._execute_write(_do_profile) or 0) > 0
+            ok = db.set_session_profile(resolved, profile)
             if not ok:
                 return web.json_response({"error": "Session not found"}, status=404)
         if any(key in body for key in ("model", "model_config", "provider", "base_url", "api_mode", "reasoning_config", "service_tier")):
@@ -482,16 +472,7 @@ async def handle_update_session(request: web.Request, *, check_auth, ensure_sess
             resolved_model, resolved_config, err = _resolve_session_model_config(body, current_session=current)
             if err:
                 return web.json_response({"error": err}, status=400)
-            if hasattr(db, "update_session_model"):
-                ok = db.update_session_model(resolved, resolved_model, resolved_config)
-            else:
-                def _do(conn):
-                    cur = conn.execute(
-                        "UPDATE sessions SET model = ?, model_config = ? WHERE id = ?",
-                        (resolved_model, json.dumps(resolved_config) if resolved_config else None, resolved),
-                    )
-                    return cur.rowcount
-                ok = (db._execute_write(_do) or 0) > 0
+            ok = db.update_session_model(resolved, resolved_model, resolved_config)
             if not ok:
                 return web.json_response({"error": "Session not found"}, status=404)
         item = db.get_session(resolved)
@@ -567,7 +548,7 @@ async def handle_get_session_messages(request: web.Request, *, check_auth, ensur
         else:
             lineage = None
             items = db.get_messages(resolved, limit=limit, offset=offset, order=order)
-            total = db.message_count(resolved) if hasattr(db, 'message_count') else len(items)
+            total = db.message_count(resolved)
         t_items = time.time()
         t_total = time.time()
         elapsed = (t_total - t_start) * 1000

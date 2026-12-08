@@ -3,7 +3,7 @@ from aiohttp import web
 from aiohttp.test_utils import TestClient, TestServer
 
 from api_server.handlers.sessions import handle_create_session
-from hermes_state import SessionDB
+from api_server.session_store import ApiSessionDB as SessionDB
 
 
 @pytest.mark.asyncio
@@ -43,7 +43,8 @@ async def test_rewind_fork_keeps_profile_and_working_directory(tmp_path):
 
     db = SessionDB(tmp_path / "state.db")
     db.create_session("source", "webui", profile_name="work-eng", cwd="/srv/work")
-    db.set_auto_title("source", "Rewind bug", source="llm")
+    from persistence.conversation.sessions import TitleSource
+    db._store.sessions.set_auto_title("source", "Rewind bug", source=TitleSource.LLM)
     db.append_message("source", role="user", content="hi")
     answer_id = db.append_message("source", role="assistant", content="hello")
 

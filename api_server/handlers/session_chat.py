@@ -13,6 +13,7 @@ from aiohttp import web
 
 from api_server.handlers.sessions import _resolve_live_session_id
 from api_server.media import render_assistant_media
+from api_server.session_store import attach_session_db
 
 logger = logging.getLogger(__name__)
 
@@ -147,7 +148,7 @@ async def handle_session_chat(
                 session_id=session_id,
                 profile=session.get("profile"),
             )
-            agent._session_db = db  # Enable session persistence
+            attach_session_db(agent, db)
             if register_active_session_agent is not None:
                 try:
                     register_active_session_agent(session_id, agent)
@@ -433,7 +434,7 @@ async def handle_session_chat_stream(
                     tool_complete_callback=_make_tool_complete_callback(run_id, loop),
                     profile=session.get("profile"),
                 )
-                agent._session_db = db  # Enable session persistence
+                attach_session_db(agent, db)
                 agent_ref[0] = agent
                 if register_active_session_agent is not None:
                     try:
@@ -668,6 +669,7 @@ async def handle_session_chat_stream(
                         session_db=db,
                         session_id=actual_session_id,
                         user_message=user_msg,
+                        persistence=getattr(db, "_store", None),
                     )
                 except Exception:
                     logger.debug("Auto-title failed for session %s", actual_session_id, exc_info=True)

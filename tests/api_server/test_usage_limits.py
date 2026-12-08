@@ -15,7 +15,7 @@ from agent.account_usage import AccountUsageSnapshot, AccountUsageWindow
 from api_server.server import StandaloneAPIServer
 from gateway.config import PlatformConfig
 from hermes_constants import get_hermes_home
-from hermes_state import SessionDB
+from api_server.session_store import ApiSessionDB as SessionDB
 
 AUTH = {"Authorization": "Bearer route-secret"}
 URL = "/api/sessions/root/usage-limits"
