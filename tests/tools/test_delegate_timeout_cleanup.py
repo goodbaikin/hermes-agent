@@ -7,8 +7,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from tools import delegate_tool
-from tools import async_delegation
+from agent.subagents import background as async_delegation
+from agent.subagents import spawn as delegate_tool
 
 
 class _SlowUnwindingChild:
@@ -76,10 +76,10 @@ def test_timeout_does_not_close_child_while_worker_is_unwinding(monkeypatch, sta
         _active_children=[child],
         _active_children_lock=threading.Lock(),
     )
-    monkeypatch.setattr("tools.delegate_tool_child_run._get_child_timeout", lambda: 0.5)
-    monkeypatch.setattr("tools.delegate_tool_child_run._get_worktree_isolation", lambda: False)
+    monkeypatch.setattr("agent.subagents.child_run._get_child_timeout", lambda: 0.5)
+    monkeypatch.setattr("agent.subagents.child_run._get_worktree_isolation", lambda: False)
 
-    from tools.daemon_pool import DaemonThreadPoolExecutor
+    from agent.daemon_pool import DaemonThreadPoolExecutor
 
     submit = DaemonThreadPoolExecutor.submit
 
