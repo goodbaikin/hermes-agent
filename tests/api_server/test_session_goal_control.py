@@ -12,7 +12,7 @@ from aiohttp.test_utils import TestClient, TestServer
 from api_server.server import StandaloneAPIServer
 from gateway.config import PlatformConfig
 from hermes_cli import goals
-from hermes_state import SessionDB
+from api_server.session_store import ApiSessionDB as SessionDB
 
 _AUTH = {"Authorization": "Bearer test-secret"}
 
@@ -60,7 +60,7 @@ def goal_control_runtime(tmp_path, monkeypatch):
 
     goals._DB_CACHE.clear()
     profile_db = SessionDB(profile_home / "state.db")
-    goals._DB_CACHE[str(profile_home)] = profile_db
+    goals._DB_CACHE[str(profile_home)] = profile_db._store
 
     adapter = StandaloneAPIServer(
         PlatformConfig(enabled=True, extra={"key": "test-secret"})

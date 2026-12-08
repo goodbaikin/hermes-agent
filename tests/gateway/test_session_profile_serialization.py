@@ -8,7 +8,7 @@ from aiohttp.test_utils import TestClient, TestServer
 from api_server.handlers.sessions import (
     _normalize_session_record, handle_get_session, handle_list_sessions,
 )
-from hermes_state import SessionDB
+from api_server.session_store import ApiSessionDB as SessionDB
 
 
 @pytest.mark.parametrize('record,expected', [
@@ -28,7 +28,7 @@ async def test_profile_name_reaches_list_and_detail_through_real_database(tmp_pa
     db = SessionDB(tmp_path / 'state.db')
     try:
         session_id = db.create_session('terminal-profile', 'webui', profile_name='cogateway-eng')
-        db.replace_messages(session_id, [{'role': 'user', 'content': 'terminal routing check'}])
+        db.append_message(session_id, role='user', content='terminal routing check')
         stored = db.get_session(session_id)
         assert stored is not None
         assert stored['profile_name'] == 'cogateway-eng'

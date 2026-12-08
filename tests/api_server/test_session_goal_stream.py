@@ -15,7 +15,7 @@ from api_server.server import StandaloneAPIServer
 from gateway.config import PlatformConfig
 from hermes_cli import goals
 from hermes_constants import get_hermes_home
-from hermes_state_registry import acquire
+from api_server.session_store import ApiSessionDB as acquire
 
 
 @pytest.fixture
@@ -26,7 +26,7 @@ def runtime(tmp_path, monkeypatch):
     # GoalManager's cache accepts only registry-owned, live DB handles.
     db = acquire(tmp_path / "state.db")
     db.ensure_session("root", source="web")
-    monkeypatch.setitem(goals._DB_CACHE, str(get_hermes_home()), db)
+    monkeypatch.setitem(goals._DB_CACHE, str(get_hermes_home()), db._store)
     monkeypatch.setattr("agent.title_generator.auto_title_session", lambda **kw: None)
     server = StandaloneAPIServer(PlatformConfig(enabled=True, extra={}))
     server._session_db = db

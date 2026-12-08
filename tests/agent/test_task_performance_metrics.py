@@ -12,7 +12,7 @@ from aiohttp.test_utils import TestClient, TestServer
 from agent.turn_usage import begin_request_metrics, performance_usage
 from agent.model_metadata import estimate_messages_tokens_rough
 from api_server.handlers.inspector import build_session_inspector, handle_get_session_inspector
-from hermes_state import SessionDB
+from api_server.session_store import ApiSessionDB as SessionDB
 from run_agent import AIAgent
 
 
@@ -42,7 +42,7 @@ async def test_real_turn_persistence_and_local_http_inspector(tmp_path, monkeypa
     monkeypatch.setattr("hermes_cli.lifecycle.invoke_hook", lambda *a, **k: [])
     monkeypatch.setattr("agent.turn_usage.estimate_usage_cost", lambda *a, **k:
                         NS(amount_usd=None, status="unknown", source="none"))
-    with patch("agent.process_bootstrap.OpenAI"), patch("model_tools.get_tool_definitions", return_value=[]):
+    with patch("agent.process_bootstrap.OpenAI"), patch("tools.schemas.get_tool_definitions", return_value=[]):
         agent = AIAgent(model="test/model", provider="openai", api_key="test-key",
                         base_url="http://localhost:1/v1", quiet_mode=True,
                         skip_memory=True, skip_context_files=True, session_id="metrics")
@@ -54,7 +54,8 @@ async def test_real_turn_persistence_and_local_http_inspector(tmp_path, monkeypa
         "attempt_id": "compression-1", "total_duration_ms": 250, "private": "private-value"}
     db = SessionDB(db_path=tmp_path / "state.db")
     db.create_session(session_id="metrics", source="api_server", model="test/model")
-    agent._session_db = db
+    from api_server.session_store import attach_session_db
+    attach_session_db(agent, db)
     agent._session_db_created = True
     # Run the real streaming helper with a local SDK-shaped iterator, not a paid provider.
     def chunk(text=None, reason=None, usage=None):

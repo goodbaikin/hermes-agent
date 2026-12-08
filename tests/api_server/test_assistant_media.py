@@ -11,7 +11,7 @@ from PIL import Image
 from api_server import media
 from api_server.handlers.sessions import handle_get_session_messages, handle_session_messages_diff
 from hermes_constants import get_hermes_home
-from hermes_state import SessionDB
+from api_server.session_store import ApiSessionDB as SessionDB
 
 
 @pytest.fixture

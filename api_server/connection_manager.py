@@ -275,7 +275,8 @@ class SessionConnection:
                     tool_complete_callback=_make_tool_complete_callback(run_id, loop),
                     profile=session_profile,
                 )
-                agent._session_db = db
+                from api_server.session_store import attach_session_db
+                attach_session_db(agent, db)
                 return agent.run_conversation(
                     user_content,
                     conversation_history=history,

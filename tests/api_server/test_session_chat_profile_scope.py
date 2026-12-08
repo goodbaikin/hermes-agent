@@ -12,7 +12,7 @@ from agent.secret_scope import current_secret_scope, get_secret
 from api_server.handlers import session_chat
 from api_server.handlers.sessions import _normalize_session_record
 from hermes_constants import get_hermes_home
-from hermes_state import SessionDB
+from api_server.session_store import ApiSessionDB as SessionDB
 
 
 @pytest.mark.asyncio

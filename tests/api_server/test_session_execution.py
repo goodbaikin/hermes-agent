@@ -191,7 +191,7 @@ async def test_auth_scope_invalid_payload_and_expired_replay(runtime, monkeypatc
             assert (await client.get(url, params={"run_id": run.run_id, "after": after})).status == 400
         db.ensure_session("other", source="web")
         assert (await client.get("/api/sessions/other/run/events", params={"run_id": run.run_id})).status == 404
-        db._write_sql("UPDATE sessions SET profile = ? WHERE id = ?", ("different", "root"))
+        db.set_session_profile("root", "different")
         assert (await client.get("/api/sessions/root/run")).status == 404
         server._check_auth = lambda req: web.json_response({"error": "unauthorized"}, status=401)
         server._get_session_db = lambda: pytest.fail("DB read before authorization")

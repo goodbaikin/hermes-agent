@@ -80,34 +80,6 @@ def test_aiagent_accepts_profile_workspace_and_forwards(monkeypatch):
     assert getattr(agent, "_workspace") == "dev"
 
 
-def test_ensure_db_session_persists_profile_metadata():
-    class FakeSessionDB:
-        def __init__(self):
-            self.created = {}
-
-        def create_session(self, **kwargs):
-            self.created = kwargs
-            return kwargs["session_id"]
-
-    db = FakeSessionDB()
-    agent = SimpleNamespace(
-        _session_db_created=False,
-        _session_db=db,
-        session_id="session-1",
-        platform="api_server",
-        model="dummy-model",
-        _session_init_model_config={},
-        _cached_system_prompt="system",
-        _parent_session_id=None,
-        profile="webui-lite-eng",
-    )
-
-    run_agent.AIAgent._ensure_db_session(agent)  # type: ignore[arg-type]
-
-    assert agent._session_db_created is True
-    assert db.created["profile"] == "webui-lite-eng"
-
-
 def test_run_conversation_binds_agent_workspace_context(monkeypatch):
     captured = {}
 

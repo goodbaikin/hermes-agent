@@ -28,7 +28,7 @@ from api_server.utils import _make_request_fingerprint, _derive_chat_session_id,
 
 from hermes_cli.config import get_hermes_home
 from hermes_cli.models import curated_models_for_provider, list_available_providers
-from hermes_state import SessionDB
+from api_server.session_store import ApiSessionDB as SessionDB
 from tools.memory_tool import MemoryStore, get_memory_dir
 
 logger = logging.getLogger(__name__)
@@ -517,7 +517,6 @@ class StandaloneAPIServer:
         """
         if self._session_db is None:
             try:
-                from hermes_state import SessionDB
                 self._session_db = SessionDB()
             except Exception as e:
                 logger.debug("SessionDB unavailable for API server: %s", e)

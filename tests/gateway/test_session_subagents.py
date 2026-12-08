@@ -8,8 +8,8 @@ from aiohttp.test_utils import TestClient, TestServer
 
 from api_server.server import StandaloneAPIServer
 from api_server.handlers.subagents import record_subagent_event
-from hermes_state import SessionDB
-from tools.delegate_tool_registry import _register_subagent, _unregister_subagent
+from api_server.session_store import ApiSessionDB as SessionDB
+from agent.subagents.registry import _register_subagent, _unregister_subagent
 
 
 @pytest.mark.asyncio
