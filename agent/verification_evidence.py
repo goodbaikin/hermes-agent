@@ -128,7 +128,7 @@ def _ledger_enabled() -> bool:
     """Enable the ledger for either stop gating or passive work receipts."""
     from agent.verification_stop import verify_on_stop_enabled
     from agent.work_receipt import work_receipts_enabled
-    from tools.hosted_tool_policy import host_feature_enabled
+    from tools.context import host_feature_enabled
 
     # A hosted agent's commands, paths and output are its own: none recorded in this host's ledger.
     return host_feature_enabled("tool_host_artifacts") and (verify_on_stop_enabled() or work_receipts_enabled())
