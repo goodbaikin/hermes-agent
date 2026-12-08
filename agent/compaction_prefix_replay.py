@@ -37,9 +37,10 @@ def prefix_summary_response(compressor, turns, instruction):
     if owner is None or _SUMMARY_ROUTE_PIN.get() is not None:
         return None
     agent, original = owner
-    from agent.transports.chat_completions import ChatCompletionsTransport, _is_openai_api_base_url
+    from agent.transports.chat_completions import ChatCompletionsTransport
+    from utils import base_url_hostname
     if (agent.provider != "openai" or agent.api_mode != "chat_completions"
-            or not _is_openai_api_base_url(agent.base_url)
+            or base_url_hostname(agent.base_url) != "api.openai.com"
             or type(agent._get_transport()) is not ChatCompletionsTransport
             or agent.model != compressor.model or agent.provider != compressor.provider):
         return None

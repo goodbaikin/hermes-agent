@@ -205,7 +205,7 @@ def test_terminal_route_tracks_profile_workspace_config_replacement(tmp_path):
 
 
 def test_foreground_terminal_uses_profile_node_through_normal_dispatch(tmp_path, monkeypatch):
-    from model_tools import handle_function_call
+    from tools.calls import handle_function_call
     from tools import node_lib, terminal_tool
 
     profiles = [
@@ -328,7 +328,7 @@ def test_foreground_terminal_uses_profile_node_through_normal_dispatch(tmp_path,
 
 def test_remote_terminal_supports_background_but_rejects_pty(monkeypatch):
     from tools import terminal_tool
-    from tools.process_registry import process_registry
+    from terminal_backends.process_registry import process_registry
 
     spawned = []
 
@@ -373,7 +373,7 @@ def test_remote_terminal_supports_background_but_rejects_pty(monkeypatch):
     monkeypatch.setattr(terminal_tool, "_active_environments", {})
     monkeypatch.setattr(terminal_tool, "_last_activity", {})
     monkeypatch.setattr(
-        "tools.environments.node.NodeEnvironment",
+        "terminal_backends.node.NodeEnvironment",
         lambda **_kwargs: FakeEnvironment(),
     )
     monkeypatch.setattr(process_registry, "spawn_via_node", fake_spawn)
@@ -391,7 +391,7 @@ def test_remote_terminal_supports_background_but_rejects_pty(monkeypatch):
 
 def test_node_environment_advances_background_output_offsets(monkeypatch):
     from tools import node_lib
-    from tools.environments.node import NodeEnvironment
+    from terminal_backends.node import NodeEnvironment
 
     calls = []
     replies = iter([
@@ -424,7 +424,8 @@ def test_node_environment_advances_background_output_offsets(monkeypatch):
 
 
 def test_common_backend_tools_bypass_legacy_workspace_router(monkeypatch):
-    import model_tools
+    from tools import calls as tool_calls
+    from tools.registry import registry
 
     dispatched = []
     monkeypatch.setattr(
@@ -435,7 +436,7 @@ def test_common_backend_tools_bypass_legacy_workspace_router(monkeypatch):
         ),
     )
     monkeypatch.setattr(
-        model_tools.registry,
+        registry,
         "dispatch",
         lambda name, args, **_kwargs: dispatched.append((name, args)) or "{}",
     )
@@ -453,6 +454,6 @@ def test_common_backend_tools_bypass_legacy_workspace_router(monkeypatch):
         "search_files": {"pattern": "x"},
     }
     for name, args in calls.items():
-        assert model_tools.handle_function_call(name, args, task_id="session") == "{}"
+        assert tool_calls.handle_function_call(name, args, task_id="session") == "{}"
 
     assert [name for name, _args in dispatched] == list(calls)

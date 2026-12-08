@@ -21,8 +21,8 @@ from gateway.config import PlatformConfig
 from api_server.server import StandaloneAPIServer
 from api_server.middleware import cors_middleware, security_headers_middleware
 from api_server.handlers.runs import _approval_event_choices
-from tools import approval as approval_mod
-from tools.approval_gateway_wait import _ApprovalEntry
+from approval import gate as approval_mod
+from approval.gateway_wait import _ApprovalEntry
 
 APIServerAdapter = StandaloneAPIServer
 
@@ -380,7 +380,7 @@ class TestRunEvents:
         adapter._run_approval_sessions[run_id] = "session-123"
 
         async with TestClient(TestServer(app)) as cli:
-            with patch("tools.approval.resolve_gateway_approval", return_value=1) as mock_resolve:
+            with patch("approval.gate.resolve_gateway_approval", return_value=1) as mock_resolve:
                 approval_resp = await cli.post(
                     f"/v1/runs/{run_id}/approval",
                     json={"choice": "once", "all": "false"},

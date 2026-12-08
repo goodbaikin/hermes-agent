@@ -230,8 +230,8 @@ async def handle_runs(
 
             def _run_sync():
                 from gateway.session_context import clear_session_vars, set_session_vars
-                from tools.approval import register_gateway_notify, unregister_gateway_notify
-                from tools.approval_context import reset_current_session_key, set_current_session_key
+                from approval.gate import register_gateway_notify, unregister_gateway_notify
+                from approval.context import reset_current_session_key, set_current_session_key
 
                 effective_task_id = session_id or run_id
                 approval_token = None
@@ -340,7 +340,7 @@ async def handle_runs(
                 pass
         finally:
             try:
-                from tools.approval import unregister_gateway_notify
+                from approval.gate import unregister_gateway_notify
                 unregister_gateway_notify(approval_session_key)
             except Exception:
                 pass
@@ -491,7 +491,7 @@ async def handle_run_approval(
         or _coerce_request_bool(body.get("resolve_all"))
     )
     try:
-        from tools.approval import resolve_gateway_approval
+        from approval.gate import resolve_gateway_approval
         resolved = resolve_gateway_approval(
             approval_session_key,
             choice,
@@ -581,7 +581,7 @@ def sweep_orphaned_runs_once(adapter: Any, now: Optional[float] = None) -> None:
         task_done = task is None or task.done()
         if task_done:
             try:
-                from tools.approval import unregister_gateway_notify
+                from approval.gate import unregister_gateway_notify
                 approval_session_key = adapter._run_approval_sessions.get(run_id)
                 if approval_session_key:
                     unregister_gateway_notify(approval_session_key)

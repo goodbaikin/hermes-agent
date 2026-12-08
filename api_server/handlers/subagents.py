@@ -66,7 +66,7 @@ async def handle_get_session_subagents(request, *, adapter):
     if db.get_session(session_id) is None:
         return web.json_response({"error": "Session not found"}, status=404)
     # Reuse the live registry; no extra agents, DB writes or transcript reads.
-    from tools.delegate_tool_registry import list_active_subagents
+    from agent.subagents.registry import list_active_subagents
     cache = getattr(adapter, "_subagent_snapshots", {})
     rows = {}
     for ancestor in _lineage_ids(db, session_id):

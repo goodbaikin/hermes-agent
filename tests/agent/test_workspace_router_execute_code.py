@@ -12,7 +12,7 @@ def test_remote_execute_code_injects_explicit_env_passthrough(monkeypatch):
     monkeypatch.setattr(workspace_router, "_load_parent_dotenv_for_remote_execute_code", lambda: None)
     monkeypatch.setattr(workspace_router, "_get_workspace_workdir", lambda: "C:/Users/goodb/workspace/COCONV.Deploy/")
 
-    import tools.env_passthrough as env_passthrough
+    import terminal_backends.env_passthrough as env_passthrough
     monkeypatch.setattr(env_passthrough, "get_all_passthrough", lambda: frozenset({"BACKLOG_API_KEY", "MISSING_KEY"}))
 
     def fake_write(node_id, path, content):
@@ -56,7 +56,7 @@ def test_remote_terminal_injects_explicit_env_passthrough(monkeypatch):
     monkeypatch.setattr(workspace_router, "_get_node_for_workspace", lambda name: "lxc-207")
     monkeypatch.setattr(workspace_router, "_get_workspace_workdir", lambda: "/opt/hermes-webui-lite/")
 
-    import tools.env_passthrough as env_passthrough
+    import terminal_backends.env_passthrough as env_passthrough
     monkeypatch.setattr(env_passthrough, "get_all_passthrough", lambda: frozenset({"BACKLOG_API_KEY"}))
 
     def fake_exec(node_id, cmd, timeout=300, cwd=None):
@@ -86,7 +86,7 @@ def test_remote_execute_code_has_no_env_prelude_without_allowlist(monkeypatch):
     monkeypatch.setenv("BACKLOG_API_KEY", "test-backlog-key")
     monkeypatch.setattr(workspace_router, "_load_parent_dotenv_for_remote_execute_code", lambda: None)
 
-    import tools.env_passthrough as env_passthrough
+    import terminal_backends.env_passthrough as env_passthrough
     monkeypatch.setattr(env_passthrough, "get_all_passthrough", lambda: frozenset())
 
     assert workspace_router._remote_execute_code_env_prelude() == ""

@@ -126,7 +126,8 @@ def test_remote_background_input_remains_available(monkeypatch, action):
 ])
 def test_foreground_input_respects_profile_approval_mode(tmp_path, monkeypatch, mode, owns_desktop, expected):
     from types import SimpleNamespace
-    from tools import approval, node_desktop_usage
+    from approval import gate as approval
+    from tools import node_desktop_usage
 
     monkeypatch.setenv("HERMES_HOME", str(tmp_path))
     (tmp_path / "config.yaml").write_text(f'approvals:\n  mode: "{mode}"\n', encoding="utf-8")
@@ -152,7 +153,7 @@ def test_foreground_input_respects_profile_approval_mode(tmp_path, monkeypatch, 
 
 
 def test_foreground_approval_never_uses_automatic_consent(monkeypatch):
-    from tools import approval
+    from approval import gate as approval
 
     monkeypatch.setattr(approval, "_yolo_active", lambda: True)
     monkeypatch.setattr(approval, "_presence", lambda cb: (None, False, False, False))
@@ -168,7 +169,7 @@ def test_foreground_approval_never_uses_automatic_consent(monkeypatch):
 
 def test_foreground_approval_uses_standalone_run_notifier(monkeypatch):
     from api_server.handlers.runs import _approval_event_choices
-    from tools import approval
+    from approval import gate as approval
 
     monkeypatch.setattr(approval, "_presence", lambda cb: (None, False, False, False))
     monkeypatch.setattr(approval, "_get_session_platform", lambda: "api_server")
