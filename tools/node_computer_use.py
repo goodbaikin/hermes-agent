@@ -26,8 +26,8 @@ CUA_ACTIONS = CUA_FOREGROUND_ACTIONS | {"capture", "list_apps", "list_windows", 
 USAGE_ACTIONS = {"acquire", "release"}
 
 def _approve_foreground_input(node_id, pid, window_id, action, keys=None):
-    from tools.approval import _approved, _run_approval_gate
-    from tools.approval_context import _get_approval_mode
+    from approval.gate import _approved, _run_approval_gate
+    from approval.context import _get_approval_mode
 
     # Honor the explicit profile setting, not YOLO, heuristics, or unattended approval.
     if _get_approval_mode() == "off":

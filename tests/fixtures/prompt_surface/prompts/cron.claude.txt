@@ -27,7 +27,7 @@ For Hermes Agent configuration, setup, extension, or troubleshooting, load the `
   autonomous-ai-agents:
     - claude-code: Delegate coding to Claude Code CLI (features, PRs).
     - codex: Delegate coding to OpenAI Codex CLI (features, PRs).
-    - computer-use: Drive the desktop background-first; escalate on signal.
+    - computer-use: Use when driving desktop apps. Verify input effects.
     - hermes-agent: Use, configure, theme, extend, and orchestrate Hermes Agent.
   creative:
     - architecture-diagram: Dark-themed SVG architecture/cloud/infra diagrams as HTML.

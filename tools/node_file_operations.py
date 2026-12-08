@@ -53,7 +53,7 @@ class NodeFileOperations(FileOperations):
 
     @staticmethod
     def _number_lines(content: str, start_line: int) -> str:
-        from tools.tool_output_limits import get_max_line_length
+        from tools.results import get_max_line_length
 
         max_length = get_max_line_length()
         numbered = []
@@ -205,6 +205,10 @@ class NodeFileOperations(FileOperations):
             files_created=list(payload.get("files_created", [])),
             files_deleted=list(payload.get("files_deleted", [])),
         )
+
+    def entry_write_denied(self, path: str, verb: str) -> Optional[str]:
+        """Node paths name the remote filesystem; host write guards do not apply and the node enforces its own."""
+        return None
 
     def delete_file(self, path: str) -> WriteResult:
         path = self._resolve(path)

@@ -1112,8 +1112,8 @@ class StandaloneAPIServer:
             return auth_err
 
         try:
-            from tools.skills_tool import _find_all_skills, _sort_skills
-            skills = _sort_skills(_find_all_skills(skip_disabled=False))
+            from tools.skills_tool import find_all_skills, sort_skills
+            skills = sort_skills(find_all_skills(skip_disabled=False))
         except Exception:
             logger.exception("GET /v1/skills failed")
             return web.json_response(
@@ -1136,7 +1136,7 @@ class StandaloneAPIServer:
                 _get_platform_tools,
                 _toolset_has_keys,
             )
-            from toolsets import resolve_toolset
+            from tools.toolsets import resolve_toolset
 
             config = load_config()
             enabled_toolsets = _get_platform_tools(

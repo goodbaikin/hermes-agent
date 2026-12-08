@@ -34,14 +34,14 @@ def test_opt_in_parser_and_registration(node):
     import tools.computer_use_tool  # Real discovery order no longer overwrites either entry.
     assert registry.get_entry("computer_use").toolset == "computer_use"
     assert registry.get_entry("node_computer_use").toolset == "node"
-    from toolsets import resolve_toolset
+    from tools.toolsets import resolve_toolset
     assert "node_computer_use" in resolve_toolset("node")
 
 
 def test_fresh_api_tool_discovery_exposes_remote_desktop_only_on_opt_in(tmp_path):
     probe = '''
 from hermes_cli.tools_config import _get_platform_tools
-from model_tools import get_tool_definitions
+from tools.schemas import get_tool_definitions
 
 for config, expected in (({}, False), ({"platform_toolsets": {"api_server": ["hermes-api-server", "node"]}}, True)):
     tools = get_tool_definitions(
@@ -221,7 +221,7 @@ def test_legacy_and_workspace_target_guard(monkeypatch):
 
 def test_explicit_remote_desktop_target_overrides_replace_workspace(tmp_path, monkeypatch):
     from agent.workspace_router import should_route_to_node
-    from model_tools import handle_function_call
+    from tools.calls import handle_function_call
 
     monkeypatch.setenv("HERMES_HOME", str(tmp_path))
     (tmp_path / "config.yaml").write_text(

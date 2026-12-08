@@ -86,6 +86,7 @@ def _bound_json_error_result(result: str) -> str:
 # when a module under ``tools/`` registers a tool and is not listed.
 _TOOL_MODULES: tuple[str, ...] = (
     "tools.annotate_preview_tool",
+    "tools.background_exec",
     "tools.browser_cdp_tool",
     "tools.browser_dialog_tool",
     "tools.browser_use_cli",
@@ -104,6 +105,7 @@ _TOOL_MODULES: tuple[str, ...] = (
     "tools.image_generation_tool",
     "tools.kanban_tools",
     "tools.memory_tool",
+    "tools.node_computer_use",
     "tools.preview_tool",
     "tools.process_manage_tool",
     "tools.project_tools",

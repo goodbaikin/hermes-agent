@@ -4,9 +4,9 @@ from types import SimpleNamespace
 
 import pytest
 
-from tools import async_delegation as ad, delegate_tool as dt
-from tools import delegate_tool_child_run as cr
-from tools import daemon_pool
+from agent.subagents import background as ad
+from agent.subagents import child_run as cr
+from agent import daemon_pool
 
 
 class _Future:

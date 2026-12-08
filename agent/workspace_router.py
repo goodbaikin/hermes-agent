@@ -321,7 +321,7 @@ def _get_remote_passthrough_env() -> dict[str, str]:
     """Return explicitly allowlisted host env vars for remote tool execution."""
     _load_parent_dotenv_for_remote_execute_code()
     try:
-        from tools.env_passthrough import get_all_passthrough
+        from terminal_backends.env_passthrough import get_all_passthrough
         allowed = sorted(get_all_passthrough())
     except Exception:
         logger.debug("Could not resolve env passthrough allowlist", exc_info=True)

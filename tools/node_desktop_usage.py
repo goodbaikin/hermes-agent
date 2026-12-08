@@ -52,7 +52,7 @@ class DesktopUsage:
             self._progress(node, "running")
 
     def _acquire(self, node, timeout):
-        from tools.interrupt import is_interrupted
+        from tools.context import is_interrupted
         if isinstance(timeout, bool) or not isinstance(timeout, (int, float)) or not math.isfinite(timeout) or not 0 <= timeout <= 604800:
             return {"success": False, "code": "invalid_wait_timeout"}
         deadline = time.monotonic() + timeout

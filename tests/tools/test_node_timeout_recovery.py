@@ -8,7 +8,7 @@ from unittest.mock import Mock
 import pytest
 
 from tools import node_invoke, node_lib, terminal_tool
-from tools.environments.node import NodeEnvironment
+from terminal_backends.node import NodeEnvironment
 
 
 def test_node_exec_http_wait_covers_invocation_deadline(monkeypatch):
@@ -63,7 +63,7 @@ def test_node_foreground_error_does_not_resubmit_command(monkeypatch, message):
                                   image="", cwd="/tmp", host_cwd=None, effective_timeout=60)
     result = json.loads(terminal_tool._run_foreground(
         "read-only-probe", NodeEnvironment(node_id="node-test", cwd="/tmp", timeout=60), plan,
-        task_id="test", session_id=None, session_key="test", workdir=None,
+        task_id="test", session_id=None, session_key="test", cwd_key="test", workdir=None,
         approval_note=None, clear_interrupt=False,
     ))
     invoke.assert_called_once()

@@ -12,7 +12,7 @@ import threading
 import urllib.request
 from typing import Any, Dict, Optional
 
-from tools.environments.local import build_subprocess_env
+from terminal_backends.local import build_subprocess_env
 
 API_BASE = "http://127.0.0.1:8642"
 API_KEY = "aZQU8VBHKYr!PF"
@@ -124,7 +124,7 @@ def _execute_local(command: str, params: dict[str, Any]) -> str:
             "stdout": proc.stdout, "stderr": proc.stderr, "exitCode": proc.returncode,
         }}, ensure_ascii=False)
     try:
-        from model_tools import handle_function_call
+        from tools.calls import handle_function_call
         result = handle_function_call(command, params)
         return json.dumps({"ok": True, "payload": result}, ensure_ascii=False, default=str)
     except Exception as e:

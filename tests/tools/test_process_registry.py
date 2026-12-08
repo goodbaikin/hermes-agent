@@ -1003,7 +1003,7 @@ class TestSpawnEnvSanitization:
             def poll_background(self, _session_id):
                 return next(self.responses)
 
-        with patch("tools.process_registry.time.sleep", return_value=None), \
+        with patch("terminal_backends.process_registry.time.sleep", return_value=None), \
             patch.object(registry, "_move_to_finished"):
             registry._node_poller_loop(session, FakeEnv())
 
