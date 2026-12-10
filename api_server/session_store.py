@@ -206,6 +206,19 @@ class ApiSessionDB(_SessionDB):
 
     # -- messages --------------------------------------------------------------------------
     @_held
+    def search_session_messages(self, query: str, session_ids: list[str], limit: int = 50,
+                                offset: int = 0) -> list[dict[str, Any]]:
+        """Newest-first user/assistant hits inside ``session_ids`` (one chat's compression lineage)."""
+        from hermes_state import _hit_dict
+        from persistence.conversation.search import SearchSort
+
+        fields = ("id", "session_id", "role", "snippet", "timestamp")
+        hits = self._store.search.search_messages(
+            query, role_filter=["user", "assistant"], session_ids=session_ids, limit=limit, offset=offset,
+            sort=SearchSort.NEWEST, fields=fields)
+        return [_hit_dict(hit, fields) for hit in hits]
+
+    @_held
     def message_count(self, session_id: str) -> int:
         return self._store.messages.display_count(session_id)
 

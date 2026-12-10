@@ -693,7 +693,12 @@ async def handle_search_sessions(request: web.Request, *, check_auth, ensure_ses
         from api_server.utils import _parse_int
         limit = _parse_int(request.query.get("limit"), 20)
         offset = _parse_int(request.query.get("offset"), 0)
-        results = db.search_messages(query=query, limit=limit, offset=offset)
+        session_id = (request.query.get("session_id") or "").strip()
+        if session_id:
+            db, resolved = _db_for_session(db, session_id)
+            results = db.search_session_messages(query, _lineage_ids(db, resolved), limit=limit, offset=offset)
+        else:
+            results = db.search_messages(query=query, limit=limit, offset=offset)
         return web.json_response({"query": query, "count": len(results), "results": results})
     except ValueError as e:
         return web.json_response({"error": str(e)}, status=400)
