@@ -603,6 +603,10 @@ async def handle_fork_session(request: web.Request, *, check_auth, ensure_sessio
             return web.json_response({"error": "Message is not a completed assistant response"}, status=400)
         messages = messages[:target_index + 1]
 
+    from persistence.conversation.sessions import parse_model_config
+    # The fork keeps the source's model route (minus lineage markers) so it runs, and caches, on the same model.
+    model_config = {k: v for k, v in parse_model_config(original.get("model_config")).items()
+                    if k not in ("_delegate_from", "_branched_from", "_reset_from")}
     forked_id = f"sess_{uuid.uuid4().hex}"
     try:
         db.create_session(
@@ -615,7 +619,9 @@ async def handle_fork_session(request: web.Request, *, check_auth, ensure_sessio
             profile=original.get("profile"),
             profile_name=original.get("profile_name"),
             cwd=original.get("cwd"),
+            model_config=model_config or None,
         )
+        db.copy_tool_pin(session_id, forked_id)
         # Carry the title (and its provenance) so the first post-rewind turn does not re-title it.
         if original.get("title"):
             db.set_session_title(forked_id, db.get_next_title_in_lineage(original["title"]))
@@ -639,6 +645,37 @@ async def handle_fork_session(request: web.Request, *, check_auth, ensure_sessio
 
     session = _normalize_session_record(db.get_session(forked_id))
     return web.json_response({"session": session, "forked_from": session_id})
+
+
+async def handle_rewind_session(request: web.Request, *, check_auth, ensure_session_db,
+                                is_session_running) -> web.Response:
+    """POST /api/sessions/{session_id}/rewind -- drop every turn after ``message_id`` in this session."""
+    auth_err = check_auth(request)
+    if auth_err:
+        return auth_err
+    db = ensure_session_db()
+    session_id = request.match_info.get("session_id", "")
+    if db.get_session(session_id) is None:
+        return web.json_response({"error": "Session not found"}, status=404)
+    try:
+        body = await request.json() if request.can_read_body else {}
+    except (json.JSONDecodeError, ValueError):
+        return web.json_response({"error": "Invalid JSON body"}, status=400)
+    message_id = body.get("message_id") if isinstance(body, dict) else None
+    if type(message_id) is not int:
+        return web.json_response({"error": "message_id must be an integer"}, status=400)
+    tip = db.get_compression_tip(session_id)
+    if is_session_running(session_id) or is_session_running(tip):
+        return web.json_response({"error": "Session is running"}, status=409)
+    from persistence import CompressionBusy, RewindRefused, TurnLeaseLost
+    from persistence.conversation.messages import RewindTargetUnavailable
+    try:
+        rewound = db.rewind_after(tip, message_id)
+    except LookupError:
+        return web.json_response({"error": "Message is not in the live history; fork it instead"}, status=400)
+    except (CompressionBusy, RewindRefused, RewindTargetUnavailable, TurnLeaseLost) as e:
+        return web.json_response({"error": str(e)}, status=409)
+    return web.json_response({"ok": True, "session_id": tip, "rewound_count": rewound})
 
 
 async def handle_search_sessions(request: web.Request, *, check_auth, ensure_session_db) -> web.Response:
