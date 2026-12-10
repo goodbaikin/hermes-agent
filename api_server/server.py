@@ -1005,6 +1005,16 @@ class StandaloneAPIServer:
             ensure_session_db=self._ensure_session_db,
         )
 
+    async def _handle_rewind_session(self, request: "web.Request") -> "web.Response":
+        """POST /api/sessions/{session_id}/rewind -- drop later turns in place."""
+        from api_server.handlers.sessions import handle_rewind_session
+        return await handle_rewind_session(
+            request,
+            check_auth=self._check_auth,
+            ensure_session_db=self._ensure_session_db,
+            is_session_running=self._is_session_running,
+        )
+
     async def _handle_session_chat(self, request: "web.Request") -> "web.Response":
         """POST /api/sessions/{session_id}/chat -- run a session-aware chat turn."""
         from api_server.handlers.session_chat import handle_session_chat
@@ -1709,6 +1719,7 @@ class StandaloneAPIServer:
             self._app.router.add_patch("/api/sessions/{session_id}", self._handle_update_session)
             self._app.router.add_delete("/api/sessions/{session_id}", self._handle_delete_session)
             self._app.router.add_post("/api/sessions/{session_id}/fork", self._handle_fork_session)
+            self._app.router.add_post("/api/sessions/{session_id}/rewind", self._handle_rewind_session)
             self._app.router.add_post("/api/sessions/{session_id}/chat", self._handle_session_chat)
             self._app.router.add_post("/api/sessions/{session_id}/chat/stream", self._handle_session_chat_stream)
             self._app.router.add_get("/api/sessions/{session_id}/run", self._handle_session_execution)

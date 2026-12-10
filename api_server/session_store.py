@@ -168,6 +168,28 @@ class ApiSessionDB(_SessionDB):
         return self._store.lineage.tip(session_id)
 
     @_held
+    def copy_tool_pin(self, source_id: str, target_id: str) -> None:
+        """Pin ``target_id`` to the source's tools[] so its first turn keeps the source's prompt-cache prefix."""
+        record = self._store.sessions.get(source_id)
+        if record is not None and record.tool_pin is not None:
+            self._store.sessions.update_tool_pin(target_id, record.tool_pin)
+
+    @_held
+    def rewind_after(self, session_id: str, message_id: int) -> int:
+        """Deactivate every turn after active row ``message_id`` in place (the ``/undo`` storage verb, so a live
+        turn lease or compression refuses); returns the rows rewound. ``LookupError``: not an active row."""
+        from persistence.conversation.messages import ConversationRequest
+        from session_rules.turns import user_indices
+        messages = self._store.messages
+        if message_id not in messages.active_message_ids(session_id):
+            raise LookupError(message_id)
+        conversation = [m.as_openai_message() for m in messages.read_conversation(
+            session_id, ConversationRequest(repair_alternation=True, include_row_ids=True))]
+        turns = user_indices(conversation)
+        ordinal = sum(1 for i in turns if (conversation[i].get("_row_id") or 0) <= message_id)
+        return messages.rewind_user_turn(session_id, ordinal).rewound_count if ordinal < len(turns) else 0
+
+    @_held
     def get_session_title(self, session_id: str) -> Optional[str]:
         return self._store.sessions.get_title(session_id)
 
