@@ -47,6 +47,8 @@ def _normalize_session_record(record: dict[str, Any]) -> Optional[dict[str, Any]
         "current_prompt_tokens": normalized.get("current_prompt_tokens") or 0,
         "last_active": normalized.get("last_active"),
         "parent_session_id": normalized.get("parent_session_id"),
+        # Stable across compression, unlike the tip id the list shows.
+        "lineage_root_id": normalized.get("_lineage_root_id") or normalized.get("id") or normalized.get("session_id"),
         "model_config": normalized.get("model_config"),
     }
 

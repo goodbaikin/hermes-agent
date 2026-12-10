@@ -1,5 +1,6 @@
 import time
 
+from api_server.handlers.sessions import _normalize_session_record
 from api_server.session_store import ApiSessionDB as SessionDB
 
 
@@ -29,3 +30,5 @@ def test_list_sessions_projection_preserves_tip_lineage_metadata(tmp_path):
     assert item["profile"] == "webui-lite-eng"
     assert item["parent_session_id"] == "parent"
     assert item["_lineage_root_id"] == "parent"
+    assert _normalize_session_record(item)["lineage_root_id"] == "parent"
+    assert _normalize_session_record({"id": "solo"})["lineage_root_id"] == "solo"
