@@ -8,7 +8,15 @@ from pathlib import Path
 
 import pytest
 
+from pm.environments import cli_launcher_names
+
 PROJECT_ROOT = Path(__file__).parent.parent.parent
+
+# The guard classifies every spawn through gateway.status, which reads this install's launcher names
+# once per process from a payload manifest beside the checkout. Read them now, before the autouse
+# real-home I/O guard is armed: a checkout inside the real Hermes home (~/.hermes/hermes-agent) would
+# otherwise trip that guard on the first subprocess any test starts.
+cli_launcher_names()
 
 
 # ── Live-system guard ──────────────────────────────────────────────────────
