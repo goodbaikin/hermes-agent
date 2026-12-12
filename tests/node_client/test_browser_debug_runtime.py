@@ -12,14 +12,19 @@ def _reset_runtime_features():
     mod.configure_runtime_features(False)
 
 
-def test_default_runtime_commands_include_browser_but_not_computer_use():
+def test_legacy_full_browser_cdp_commands_are_opt_in():
     mod.configure_runtime_features(False)
 
-    assert "browser.debug_status" in mod.COMMANDS
-    assert "browser.debug_launch" in mod.COMMANDS
+    assert "browser.debug_status" not in mod.COMMANDS
+    assert "browser.debug_launch" not in mod.COMMANDS
     assert "computer.use" not in mod.COMMANDS
-    assert mod.NODE_METADATA["browser_scope"] == "full_browser"
+    assert mod.NODE_METADATA["browser_scope"] == "shared_tabs"
     assert mod.NODE_METADATA["computer_use_enabled"] is False
+
+    mod.configure_runtime_features(False, allow_browser_debug=True)
+
+    assert {"browser.debug_status", "browser.debug_launch"} <= mod.COMMANDS
+    assert mod.NODE_METADATA["browser_scope"] == "full_browser"
 
 
 def test_configure_runtime_features_enables_computer_use_when_handler_available(monkeypatch):
