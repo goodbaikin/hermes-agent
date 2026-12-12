@@ -60,7 +60,8 @@ def test_node_foreground_error_does_not_resubmit_command(monkeypatch, message):
     monkeypatch.setattr(node_lib, "node_invoke", invoke)
     monkeypatch.setattr(terminal_tool.time, "sleep", lambda seconds: None)
     plan = terminal_tool._ExecPlan(config={}, env_type="node", effective_task_id="test",
-                                  image="", cwd="/tmp", host_cwd=None, effective_timeout=60)
+                                  image="", cwd="/tmp", host_cwd=None, effective_timeout=60,
+                                  backends=frozenset({"node"}))
     result = json.loads(terminal_tool._run_foreground(
         "read-only-probe", NodeEnvironment(node_id="node-test", cwd="/tmp", timeout=60), plan,
         task_id="test", session_id=None, session_key="test", cwd_key="test", workdir=None,
