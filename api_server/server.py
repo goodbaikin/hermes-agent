@@ -1675,6 +1675,8 @@ class StandaloneAPIServer:
             self._app.router.add_get("/ws/node", self._handle_ws_node)
             # Terminal WebSocket proxy (browser <-> node)
             self._app.router.add_get("/ws/nodes/{node_id}/terminal", self._handle_terminal_ws)
+            # CDP relay for tabs shared through a node's browser extension (loopback only)
+            self._app.router.add_get("/v1/nodes/{node_id}/browser/cdp", self._handle_browser_cdp_ws)
             # Browser streaming WebSocket (unified SSE management)
             self._app.router.add_get("/ws/stream/{session_id}", self._handle_ws_stream)
             # Structured event streaming
@@ -1858,6 +1860,11 @@ class StandaloneAPIServer:
         """GET /ws/node -- WebSocket endpoint for node_client registration."""
         from api_server.handlers.ws_node import handle_ws_node
         return await handle_ws_node(request, api_key=self._api_key)
+
+    async def _handle_browser_cdp_ws(self, request: "web.Request") -> "web.StreamResponse":
+        """GET /v1/nodes/{node_id}/browser/cdp -- CDP relay for a node's shared browser tabs."""
+        from api_server.browser_relay import handle_browser_cdp_ws
+        return await handle_browser_cdp_ws(request, api_key=self._api_key)
 
     async def _handle_ws_stream(self, request: "web.Request") -> "web.WebSocketResponse":
         """GET /ws/stream/{session_id} -- WebSocket endpoint for browser streaming.

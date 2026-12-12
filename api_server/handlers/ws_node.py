@@ -149,6 +149,15 @@ async def handle_ws_node(request: web.Request, api_key: str = "") -> web.WebSock
                     await TERMINAL_PROXY_MANAGER.handle_node_output(proxy_id, data_b64)
                 continue
 
+            if msg_type == "event" and event in ("node.browser.tabs", "node.browser.event") and node_id:
+                from api_server.browser_relay import BROWSER_RELAY
+                payload = data.get("payload", {})
+                if event == "node.browser.tabs":
+                    await BROWSER_RELAY.update_tabs(node_id, payload.get("tabs") or [])
+                else:
+                    await BROWSER_RELAY.dispatch_event(node_id, payload)
+                continue
+
             if msg_type == "event" and event == "node.terminal.close":
                 payload = data.get("payload", {})
                 proxy_id = payload.get("proxyId")
@@ -171,6 +180,8 @@ async def handle_ws_node(request: web.Request, api_key: str = "") -> web.WebSock
     finally:
         if node_id:
             await NODE_REGISTRY.unregister(node_id)
+            from api_server.browser_relay import BROWSER_RELAY
+            await BROWSER_RELAY.drop_node(node_id)
         if not ws.closed:
             await ws.close()
 

@@ -52,6 +52,8 @@ _REAL_PROFILE_FALLBACK_SENTINEL = "_HERMES_BU_REAL_PROFILE_FALLBACK"
 _LOCAL_FALLBACK_SENTINEL = "_HERMES_BU_LOCAL_FALLBACK"
 # Where new/hidden tabs may be brought to the front: a browser_use_shot.ACTIVATE_* mode. Popped before launch.
 _CLOUD_BROWSER_SENTINEL = "_HERMES_BU_CLOUD_BROWSER"
+# This exec resolved to tabs a node's browser extension shares (``_shared_tab_cdp``). Popped before launch.
+_SHARED_TABS_SENTINEL = "_HERMES_BU_SHARED_TABS"
 
 # Prepended to the model's code for named sessions on SHARED browsers (a /browser connect CDP override): the
 # harness daemon attaches to the first existing page at startup, so two fresh named daemons can land on the
@@ -494,6 +496,51 @@ def _resolve_real_profile_cdp(env: dict, force_local: bool) -> Optional[str]:
     return err or None
 
 
+def _shared_tab_cdp() -> str:
+    """The API Server's CDP relay for the node that most recently shared a tab through the Hermes browser
+    extension (node_client/browser_extension), or "" when no node shares one."""
+    from urllib.parse import quote
+
+    from tools.node_invoke import API_BASE, API_KEY, _api_request
+    nodes = [n for n in _api_request("/v1/nodes", timeout=2).get("nodes") or [] if n.get("browserTabs")]
+    if not nodes:
+        return ""
+    node = max(nodes, key=lambda n: n.get("browserSharedAt") or 0)
+    base = API_BASE.replace("http", "ws", 1)
+    return f"{base}/v1/nodes/{quote(node['nodeId'], safe='')}/browser/cdp?token={quote(API_KEY, safe='')}"
+
+
+def _resolve_shared_tab_cdp(env: dict) -> None:
+    """Point the harness at shared tabs when a node shares any; the operator overrides (BU_CDP_* env,
+    /browser connect, ``browser.cdp_url``) still win."""
+    from browser.session_cdp import get_cdp_override_raw
+    if _has_cdp_env(env) or _quiet(get_cdp_override_raw, ""):
+        return
+    cdp = _quiet(_shared_tab_cdp, "", "shared-tab lookup failed")
+    if cdp:
+        _set_cdp_env(env, cdp)
+        env[_SHARED_TABS_SENTINEL] = "1"
+
+
+# Daemon identity -> the shared-tab relay it was started on. The daemon latches BU_CDP_* at start, so
+# sharing the first tab, unsharing the last or switching nodes must restart it on the new route.
+_shared_tab_routes: dict[tuple[str, ...], str] = {}
+
+
+def _follow_shared_tab_route(env: dict, shared: bool) -> None:
+    daemon = daemon_identity(env)
+    cdp = (env.get("BU_CDP_WS") or "") if shared else ""
+    if _shared_tab_routes.get(daemon, "") == cdp:
+        return
+    with _driven_daemons_lock:
+        _driven_daemons.pop(daemon, None)
+    _reload_daemons([daemon])
+    if cdp:
+        _shared_tab_routes[daemon] = cdp
+    else:
+        _shared_tab_routes.pop(daemon, None)
+
+
 def _attach_vault_supervisor(env: dict, task_id: Optional[str]) -> None:
     """Attach the per-task CDP supervisor to the browser this exec drives so ``browser_vault`` fill has
     a secret-capable WebSocket (never argv) into the SAME browser. Only CDP-routed backends expose an
@@ -531,6 +578,7 @@ def _route_backend(env: dict, session: str, task_id: Optional[str], local: bool,
 
     ``force_local_sidecar`` (a call carrying a private URL) declines the cloud provider for the hybrid local
     sidecar; unlike ``local`` (the consent-gated real-profile browser) it never touches the user's profile."""
+    _resolve_shared_tab_cdp(env)
     # ``real_profile=False``: this route already fell back, so it stays on its fresh browser instead
     # of swapping browsers mid-task once the profile frees up.
     rp_err = _resolve_real_profile_cdp(env, force_local=local) if real_profile else None
@@ -820,6 +868,7 @@ def browser_exec(code: str, session: str = "", timeout_s: int = _DEFAULT_TIMEOUT
     if local_sidecar:
         env["BU_NAME"] = _sidecar_daemon_name(session)
     _exec_route_is_sidecar[route_key] = local_sidecar
+    _follow_shared_tab_route(env, bool(env.pop(_SHARED_TABS_SENTINEL, None)))
     local_engine = env.pop(_BOT_DESKTOP_BROWSER_SENTINEL, None)
     bot_desktop_browser = bool(local_engine)
     _exec_local_engine.set(local_engine)  # only local browsers carry the sentinel

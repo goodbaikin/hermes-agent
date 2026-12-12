@@ -9,7 +9,8 @@ async def handle_list_nodes(request: web.Request, *, check_auth) -> web.Response
     auth_err = check_auth(request)
     if auth_err:
         return auth_err
-    nodes = NODE_REGISTRY.list_nodes()
+    from api_server.browser_relay import BROWSER_RELAY
+    nodes = [{**node, **BROWSER_RELAY.info(node["nodeId"])} for node in NODE_REGISTRY.list_nodes()]
     return web.json_response({"ok": True, "nodes": nodes})
 
 
