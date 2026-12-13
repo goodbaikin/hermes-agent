@@ -2,11 +2,15 @@
 
 import asyncio
 
+import pytest
 from aiohttp import web
 from aiohttp.test_utils import TestClient, TestServer
 
 from api_server import browser_relay
-from api_server.browser_relay import BrowserRelay
+from api_server.browser_relay import BROWSER_RELAY, BrowserRelay
+from api_server.handlers.ws import handle_ws_real
+from api_server.handlers.ws_node import handle_ws_node
+from tests.waiting import async_wait_until
 
 TAB = {"tabId": 7, "url": "https://example.com/", "title": "Example"}
 
@@ -58,3 +62,23 @@ def test_relay_exposes_only_shared_tabs_and_forwards_page_commands(monkeypatch):
             await ws.close()
 
     asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("handler", [handle_ws_real, handle_ws_node], ids=["/ws", "/ws/node"])
+def test_both_node_endpoints_feed_shared_tabs_to_the_relay(handler):
+    """Deployed nodes connect at /ws (node_client's --api-server default), newer ones at /ws/node."""
+    async def scenario():
+        app = web.Application()
+        app.router.add_get("/node", lambda request: handler(request, api_key=""))
+        async with TestClient(TestServer(app)) as client:
+            ws = await client.ws_connect("/node")
+            await ws.send_json({"type": "req", "id": "c", "method": "connect",
+                                "params": {"role": "node", "client": {"id": "relay-test"}, "commands": []}})
+            assert (await ws.receive_json())["ok"]
+            await ws.send_json({"type": "event", "event": "node.browser.tabs", "payload": {"tabs": [TAB]}})
+            await async_wait_until(lambda: BROWSER_RELAY.info("relay-test")["browserTabs"] == 1,
+                                   what="relay received the shared tab")
+            await ws.close()
+
+    asyncio.run(scenario())
+

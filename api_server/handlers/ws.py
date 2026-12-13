@@ -8,9 +8,30 @@ from typing import Any, Dict
 
 from aiohttp import web
 
+from api_server.browser_relay import BROWSER_RELAY, NODE_EVENTS, handle_node_event
 from api_server.node_registry import NODE_REGISTRY, NodeSession
 
 logger = logging.getLogger(__name__)
+
+
+async def _terminal_event(_node_id: str, event: str, payload: dict[str, Any]) -> None:
+    from api_server.handlers.terminal_proxy import TERMINAL_PROXY_MANAGER
+    proxy_id = payload.get("proxyId")
+    if not proxy_id:
+        return
+    if event == "node.terminal.output":
+        if payload.get("data"):
+            await TERMINAL_PROXY_MANAGER.handle_node_output(proxy_id, payload["data"])
+    elif event == "node.terminal.close":
+        await TERMINAL_PROXY_MANAGER.handle_node_close(proxy_id)
+    else:
+        await TERMINAL_PROXY_MANAGER.handle_node_error(proxy_id, payload.get("error", "Unknown terminal error"))
+
+
+_NODE_EVENT_HANDLERS = {
+    **dict.fromkeys(("node.terminal.output", "node.terminal.close", "node.terminal.error"), _terminal_event),
+    **dict.fromkeys(NODE_EVENTS, handle_node_event),
+}
 
 
 async def handle_ws_real(request: web.Request, api_key: str = "") -> web.WebSocketResponse:
@@ -139,31 +160,10 @@ async def handle_ws_real(request: web.Request, api_key: str = "") -> web.WebSock
                 NODE_REGISTRY.handle_result(request_id, ok, result_payload, error)
                 continue
 
-            # --- Terminal output from node ---
-            if msg_type == "event" and event == "node.terminal.output":
-                payload = data.get("payload", {})
-                proxy_id = payload.get("proxyId")
-                data_b64 = payload.get("data")
-                if proxy_id and data_b64:
-                    from api_server.handlers.terminal_proxy import TERMINAL_PROXY_MANAGER
-                    await TERMINAL_PROXY_MANAGER.handle_node_output(proxy_id, data_b64)
-                continue
-
-            if msg_type == "event" and event == "node.terminal.close":
-                payload = data.get("payload", {})
-                proxy_id = payload.get("proxyId")
-                if proxy_id:
-                    from api_server.handlers.terminal_proxy import TERMINAL_PROXY_MANAGER
-                    await TERMINAL_PROXY_MANAGER.handle_node_close(proxy_id)
-                continue
-
-            if msg_type == "event" and event == "node.terminal.error":
-                payload = data.get("payload", {})
-                proxy_id = payload.get("proxyId")
-                error = payload.get("error", "Unknown terminal error")
-                if proxy_id:
-                    from api_server.handlers.terminal_proxy import TERMINAL_PROXY_MANAGER
-                    await TERMINAL_PROXY_MANAGER.handle_node_error(proxy_id, error)
+            # --- Terminal and shared-tab events from node ---
+            handler = _NODE_EVENT_HANDLERS.get(str(event)) if msg_type == "event" and node_id else None
+            if handler is not None:
+                await handler(str(node_id), str(event), data.get("payload", {}))
                 continue
 
     except Exception as exc:
@@ -171,6 +171,7 @@ async def handle_ws_real(request: web.Request, api_key: str = "") -> web.WebSock
     finally:
         if node_id:
             await NODE_REGISTRY.unregister(node_id)
+            await BROWSER_RELAY.drop_node(node_id)
         if not ws.closed:
             await ws.close()
 

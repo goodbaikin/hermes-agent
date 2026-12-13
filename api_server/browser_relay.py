@@ -231,6 +231,15 @@ class BrowserRelay:
 
 
 BROWSER_RELAY = BrowserRelay()
+NODE_EVENTS = ("node.browser.tabs", "node.browser.event")
+
+
+async def handle_node_event(node_id: str, event: str, payload: dict[str, Any]) -> None:
+    """Apply a ``NODE_EVENTS`` message from a node connection (``/ws`` or ``/ws/node``)."""
+    if event == "node.browser.tabs":
+        await BROWSER_RELAY.update_tabs(node_id, payload.get("tabs") or [])
+    else:
+        await BROWSER_RELAY.dispatch_event(node_id, payload)
 
 
 async def handle_browser_cdp_ws(request: web.Request, api_key: str = "") -> web.StreamResponse:
