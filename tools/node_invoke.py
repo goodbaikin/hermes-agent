@@ -12,17 +12,22 @@ import threading
 import urllib.request
 from typing import Any, Dict, Optional
 
+from agent.secret_scope import get_secret_str
 from terminal_backends.local import build_subprocess_env
 
 API_BASE = "http://127.0.0.1:8642"
-API_KEY = "***REMOVED-API-KEY***"
+
+
+def api_key() -> str:
+    """The API Server bearer token, from the served profile's ``API_SERVER_KEY`` secret."""
+    return get_secret_str("API_SERVER_KEY")
 
 
 def _api_request(path: str, method: str = "GET", body: Optional[dict[str, Any]] = None, *, timeout: float = 30) -> dict[str, Any]:
     """Make an HTTP request to the API Server."""
     url = f"{API_BASE}{path}"
     headers = {
-        "Authorization": f"Bearer {API_KEY}",
+        "Authorization": f"Bearer {api_key()}",
         "Content-Type": "application/json",
     }
     
@@ -113,7 +118,8 @@ def _execute_local(command: str, params: dict[str, Any]) -> str:
     if command == "terminal.exec":
         # handle_function_call has no terminal.exec and would apply workspace routing.
         try:
-            proc = subprocess.run(
+            # terminal.exec carries a shell command line by design, as the remote node runs it.
+            proc = subprocess.run(  # noqa: S602
                 params.get("cmd", ""), shell=True, capture_output=True, text=True, check=False,
                 cwd=params.get("cwd") or None, env=build_subprocess_env(),
                 timeout=int(params.get("timeoutMs") or 300000) / 1000,
