@@ -35,7 +35,7 @@ from tools.registry import registry
 logger = logging.getLogger(__name__)
 
 # In-memory session store
-_sessions: Dict[str, Dict[str, Any]] = {}
+_sessions: dict[str, dict[str, Any]] = {}
 _sessions_lock = threading.Lock()
 
 DEFAULT_YIELD_MS = 10000
@@ -79,7 +79,7 @@ def _update_session(session_id: str, stdout: str, stderr: str, exit_code: Option
             sess["status"] = "finished"
 
 
-def _read_session_output(session_id: str, offset: int = 0, limit: Optional[int] = None) -> Dict[str, Any]:
+def _read_session_output(session_id: str, offset: int = 0, limit: Optional[int] = None) -> dict[str, Any]:
     with _sessions_lock:
         sess = _sessions.get(session_id)
         if not sess:
@@ -101,7 +101,7 @@ def _read_session_output(session_id: str, offset: int = 0, limit: Optional[int] 
         }
 
 
-def _kill_session(session_id: str) -> Dict[str, Any]:
+def _kill_session(session_id: str) -> dict[str, Any]:
     with _sessions_lock:
         sess = _sessions.get(session_id)
         if not sess:
@@ -115,7 +115,7 @@ def _kill_session(session_id: str) -> Dict[str, Any]:
         return {"ok": False, "session_id": session_id, "status": sess["status"], "error": "Already finished"}
 
 
-def _list_sessions() -> List[Dict[str, Any]]:
+def _list_sessions() -> list[dict[str, Any]]:
     with _sessions_lock:
         result = []
         for sid, sess in _sessions.items():
@@ -149,7 +149,7 @@ def background_exec(
     background: bool = False,
     timeout: int = DEFAULT_TIMEOUT_SEC,
     workdir: Optional[str] = None,
-    env: Optional[Dict[str, str]] = None,
+    env: Optional[dict[str, str]] = None,
 ) -> str:
     """
     Execute a shell command with optional background continuation.

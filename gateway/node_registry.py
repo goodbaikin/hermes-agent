@@ -24,9 +24,9 @@ class NodeSession:
     def __init__(
         self,
         node_id: str,
-        send_fn: Callable[[Dict[str, Any]], None],
-        caps: List[str],
-        commands: List[str],
+        send_fn: Callable[[dict[str, Any]], None],
+        caps: list[str],
+        commands: list[str],
         platform: str = "unknown",
         version: str = "unknown",
     ):
@@ -46,9 +46,9 @@ class NodeRegistry:
     """Manages connected remote nodes and dispatches invoke requests."""
 
     def __init__(self):
-        self._nodes: Dict[str, NodeSession] = {}
+        self._nodes: dict[str, NodeSession] = {}
         # request_id -> (asyncio.Event, result_dict)
-        self._pending: Dict[str, tuple[asyncio.Event, Dict[str, Any]]] = {}
+        self._pending: dict[str, tuple[asyncio.Event, dict[str, Any]]] = {}
         self._lock = asyncio.Lock()
 
     # ------------------------------------------------------------------
@@ -79,7 +79,7 @@ class NodeRegistry:
     def get(self, node_id: str) -> Optional[NodeSession]:
         return self._nodes.get(node_id)
 
-    def list_nodes(self) -> List[Dict[str, Any]]:
+    def list_nodes(self) -> list[dict[str, Any]]:
         return [
             {
                 "nodeId": n.node_id,
@@ -100,11 +100,11 @@ class NodeRegistry:
         self,
         node_id: str,
         command: str,
-        params: Optional[Dict[str, Any]] = None,
+        params: Optional[dict[str, Any]] = None,
         *,
         timeout_ms: int = 30_000,
         idempotency_key: Optional[str] = None,
-    ) -> Dict[str, Any]:
+    ) -> dict[str, Any]:
         """Invoke a command on a remote node and await the result."""
         node = self.get(node_id)
         if not node:
@@ -124,7 +124,7 @@ class NodeRegistry:
 
         request_id = f"{node_id}:{asyncio.get_event_loop().time()}:{id(idempotency_key)}"
         event = asyncio.Event()
-        result_container: Dict[str, Any] = {}
+        result_container: dict[str, Any] = {}
 
         async with self._lock:
             self._pending[request_id] = (event, result_container)
@@ -150,7 +150,7 @@ class NodeRegistry:
 
         try:
             await asyncio.wait_for(event.wait(), timeout=timeout_ms / 1000)
-        except asyncio.TimeoutError:
+        except TimeoutError:
             async with self._lock:
                 self._pending.pop(request_id, None)
             return {
@@ -163,7 +163,7 @@ class NodeRegistry:
 
         return result_container
 
-    def handle_result(self, request_id: str, ok: bool, payload: Any, error: Optional[Dict[str, str]]) -> bool:
+    def handle_result(self, request_id: str, ok: bool, payload: Any, error: Optional[dict[str, str]]) -> bool:
         """Called by the WebSocket handler when a node returns a result."""
         pending = self._pending.get(request_id)
         if not pending:

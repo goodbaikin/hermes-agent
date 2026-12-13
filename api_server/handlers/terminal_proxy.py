@@ -15,7 +15,7 @@ from api_server.node_registry import NODE_REGISTRY
 logger = logging.getLogger(__name__)
 
 
-def _get_profile_config_sync(profile_name: str) -> Optional[Dict[str, Any]]:
+def _get_profile_config_sync(profile_name: str) -> Optional[dict[str, Any]]:
     """Synchronous helper to get profile config (used in async context via thread pool if needed)."""
     if not profile_name or profile_name == 'default':
         return None
@@ -51,7 +51,7 @@ def _get_profile_config_sync(profile_name: str) -> Optional[Dict[str, Any]]:
 class TerminalProxy:
     """Manages a single browser <-> node terminal proxy connection."""
 
-    def __init__(self, proxy_id: str, node_id: str, browser_ws: web.WebSocketResponse, cwd: str = None):
+    def __init__(self, proxy_id: str, node_id: str, browser_ws: web.WebSocketResponse, cwd: Optional[str] = None):
         self.proxy_id = proxy_id
         self.node_id = node_id
         self.browser_ws = browser_ws
@@ -114,7 +114,7 @@ class TerminalProxy:
         except Exception as exc:
             logger.debug("[TerminalProxy %s] Browser read error: %s", self.proxy_id, exc)
 
-    async def _handle_browser_message(self, data: Dict[str, Any]) -> None:
+    async def _handle_browser_message(self, data: dict[str, Any]) -> None:
         """Handle message from browser."""
         msg_type = data.get("type")
         logger.info("[TerminalProxy %s] Browser msg: type=%s", self.proxy_id, msg_type)
@@ -141,7 +141,7 @@ class TerminalProxy:
         elif msg_type == "ping":
             await self._send_browser({"type": "pong"})
 
-    def _send_to_node(self, payload: Dict[str, Any]) -> None:
+    def _send_to_node(self, payload: dict[str, Any]) -> None:
         """Send data to node via NODE_REGISTRY."""
         if self._closed:
             return
@@ -174,7 +174,7 @@ class TerminalProxy:
             return
         await self._send_browser({"type": "close"})
 
-    async def _send_browser(self, msg: Dict[str, Any]) -> None:
+    async def _send_browser(self, msg: dict[str, Any]) -> None:
         """Send JSON message to browser."""
         async with self._lock:
             if not self.browser_ws.closed:
@@ -220,7 +220,7 @@ class TerminalProxyManager:
     """Manages all active terminal proxy connections."""
 
     def __init__(self):
-        self._proxies: Dict[str, TerminalProxy] = {}
+        self._proxies: dict[str, TerminalProxy] = {}
 
     def register(self, proxy: TerminalProxy) -> None:
         self._proxies[proxy.proxy_id] = proxy
@@ -256,7 +256,7 @@ class TerminalProxyManager:
 TERMINAL_PROXY_MANAGER = TerminalProxyManager()
 
 # Track active terminal per node_id — only one terminal per node
-_node_terminal_locks: Dict[str, asyncio.Lock] = {}
+_node_terminal_locks: dict[str, asyncio.Lock] = {}
 
 async def _acquire_node_terminal(node_id: str) -> asyncio.Lock:
     """Get or create a lock for the given node_id."""

@@ -74,7 +74,7 @@ async def handle_responses(
         previous_response_id = adapter._response_store.get_conversation(conversation)
 
     # Normalize input to message list
-    input_messages: List[Dict[str, Any]] = []
+    input_messages: list[dict[str, Any]] = []
     if isinstance(raw_input, str):
         input_messages = [{"role": "user", "content": raw_input}]
     elif isinstance(raw_input, list):
@@ -92,7 +92,7 @@ async def handle_responses(
         return web.json_response(_openai_error("'input' must be a string or array"), status=400)
 
     # Accept explicit conversation_history from the request body.
-    conversation_history: List[Dict[str, Any]] = []
+    conversation_history: list[dict[str, Any]] = []
     raw_history = body.get("conversation_history")
     if raw_history:
         if not isinstance(raw_history, list):
@@ -322,7 +322,7 @@ async def write_sse_responses(
     stream_q,
     agent_task,
     agent_ref,
-    conversation_history: List[Dict[str, str]],
+    conversation_history: list[dict[str, str]],
     user_message: str,
     instructions: Optional[str],
     conversation: Optional[str],
@@ -349,9 +349,9 @@ async def write_sse_responses(
     await response.prepare(request)
 
     # State accumulated during the stream
-    final_text_parts: List[str] = []
-    pending_tool_calls: List[Dict[str, Any]] = []
-    emitted_items: List[Dict[str, Any]] = []
+    final_text_parts: list[str] = []
+    pending_tool_calls: list[dict[str, Any]] = []
+    emitted_items: list[dict[str, Any]] = []
     output_index = 0
     call_counter = 0
     sequence_number = 0
@@ -359,7 +359,7 @@ async def write_sse_responses(
     message_output_index: Optional[int] = None
     message_opened = False
 
-    async def _write_event(event_type: str, data: Dict[str, Any]) -> None:
+    async def _write_event(event_type: str, data: dict[str, Any]) -> None:
         nonlocal sequence_number
         if "sequence_number" not in data:
             data["sequence_number"] = sequence_number
@@ -367,8 +367,8 @@ async def write_sse_responses(
         payload = f"event: {event_type}\ndata: {json.dumps(data)}\n\n"
         await response.write(payload.encode())
 
-    def _envelope(status: str) -> Dict[str, Any]:
-        env: Dict[str, Any] = {
+    def _envelope(status: str) -> dict[str, Any]:
+        env: dict[str, Any] = {
             "id": response_id,
             "object": "response",
             "status": status,
@@ -379,13 +379,13 @@ async def write_sse_responses(
 
     final_response_text = ""
     agent_error: Optional[str] = None
-    usage: Dict[str, int] = {"input_tokens": 0, "output_tokens": 0, "total_tokens": 0}
+    usage: dict[str, int] = {"input_tokens": 0, "output_tokens": 0, "total_tokens": 0}
     terminal_snapshot_persisted = False
 
     def _persist_response_snapshot(
-        response_env: Dict[str, Any],
+        response_env: dict[str, Any],
         *,
-        conversation_history_snapshot: Optional[List[Dict[str, Any]]] = None,
+        conversation_history_snapshot: Optional[list[dict[str, Any]]] = None,
     ) -> None:
         if not store:
             return
@@ -405,7 +405,7 @@ async def write_sse_responses(
         if not store or terminal_snapshot_persisted:
             return
         incomplete_text = "".join(final_text_parts) or final_response_text
-        incomplete_items: List[Dict[str, Any]] = list(emitted_items)
+        incomplete_items: list[dict[str, Any]] = list(emitted_items)
         if incomplete_text:
             incomplete_items.append({
                 "type": "message",
@@ -471,7 +471,7 @@ async def write_sse_responses(
                 "logprobs": [],
             })
 
-        async def _emit_tool_started(payload: Dict[str, Any]) -> str:
+        async def _emit_tool_started(payload: dict[str, Any]) -> str:
             nonlocal output_index, call_counter
             call_counter += 1
             call_id = payload.get("tool_call_id") or f"call_{response_id[5:]}_{call_counter}"
@@ -510,7 +510,7 @@ async def write_sse_responses(
             })
             return call_id
 
-        async def _emit_tool_completed(payload: Dict[str, Any]) -> None:
+        async def _emit_tool_completed(payload: dict[str, Any]) -> None:
             nonlocal output_index
             call_id = payload.get("tool_call_id")
             result = payload.get("result", "")
@@ -616,7 +616,7 @@ async def write_sse_responses(
                 final_response_text = agent_final
             if isinstance(result, dict) and result.get("error") and not final_response_text:
                 agent_error = result["error"]
-        except Exception as e:  # noqa: BLE001
+        except Exception as e:
             logger.error("Error running agent for streaming responses: %s", e, exc_info=True)
             agent_error = str(e)
 
@@ -647,7 +647,7 @@ async def write_sse_responses(
             })
 
         # Always append a final message item in the completed response envelope
-        final_items: List[Dict[str, Any]] = list(emitted_items)
+        final_items: list[dict[str, Any]] = list(emitted_items)
         final_items.append({
             "type": "message",
             "role": "assistant",

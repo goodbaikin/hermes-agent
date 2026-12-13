@@ -9,9 +9,10 @@ message-role validity, token reduction, and summary failures.
 from __future__ import annotations
 
 import argparse
+import itertools
 import json
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timezone, UTC
 from pathlib import Path
 from typing import Any
 
@@ -75,7 +76,7 @@ def _all_text(messages: list[dict[str, Any]]) -> str:
 def _role_violations(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
     visible = [message for message in messages if message.get("role") != "system"]
     violations = []
-    for index, (previous, current) in enumerate(zip(visible, visible[1:]), start=1):
+    for index, (previous, current) in enumerate(itertools.pairwise(visible), start=1):
         if previous.get("role") == current.get("role"):
             violations.append({
                 "index": index,
@@ -193,7 +194,7 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
     messages = build_transcript(args.turns, args.filler_repetitions)
     report = {
         "schema_version": 1,
-        "started_at": datetime.now(timezone.utc).isoformat(),
+        "started_at": datetime.now(UTC).isoformat(),
         "model": args.model,
         "provider": args.provider,
         "summary_model_override": args.summary_model or None,
@@ -242,13 +243,13 @@ def main() -> int:
         for row in report["thresholds"]:
             print(
                 f"{row['threshold']:<9.2f} {row['threshold_tokens']:>7}   "
-                f"{str(row['would_trigger']):<7}  {row['headroom_tokens']:>8}"
+                f"{row['would_trigger']!s:<7}  {row['headroom_tokens']:>8}"
             )
         print("RATIO  PASS  REDUCTION  SUMMARY IDS  ELAPSED")
         for row in report["ratios"]:
             retained = sum(row["summary_retention"].values())
             print(
-                f"{row['target_ratio']:<5.2f}  {str(row['passed']):<5} "
+                f"{row['target_ratio']:<5.2f}  {row['passed']!s:<5} "
                 f"{row['reduction_percent']:>8.1f}%  {retained}/{len(SENTINELS)}       "
                 f"{row['elapsed_ms'] / 1000:>6.1f}s"
             )

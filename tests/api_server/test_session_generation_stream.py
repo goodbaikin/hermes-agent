@@ -35,10 +35,10 @@ async def test_session_sse_streams_generation_before_execution(wire, tmp_path, m
         "model": "test-model", "provider": "openai-codex" if wire == "codex_responses" else "openai",
         "api_mode": wire, "api_key": "test", "base_url": "https://example.invalid/v1",
     })
-    monkeypatch.setattr("gateway.run._load_gateway_config", lambda: {})
+    monkeypatch.setattr("gateway.run._load_gateway_config", dict)
     monkeypatch.setattr("gateway.run._current_max_iterations", lambda: 2)
     monkeypatch.setattr("hermes_cli.tools_config._get_platform_tools", lambda *args: [])
-    monkeypatch.setattr(GatewayRunner, "_load_reasoning_config", lambda: {})
+    monkeypatch.setattr(GatewayRunner, "_load_reasoning_config", dict)
     monkeypatch.setattr(GatewayRunner, "_load_fallback_model", lambda: None)
     monkeypatch.setattr("agent.title_generator.auto_title_session", lambda **kwargs: None)
     agents, gates = [], []

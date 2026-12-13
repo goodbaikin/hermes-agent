@@ -15,8 +15,8 @@ class Workspace:
         self,
         name: str,
         node_id: str,
-        path_prefixes: Optional[List[str]] = None,
-        tools: Optional[List[str]] = None,
+        path_prefixes: Optional[list[str]] = None,
+        tools: Optional[list[str]] = None,
         description: str = "",
         platform: str = "",
     ):
@@ -45,7 +45,7 @@ class Workspace:
             return True
         return tool_name in self.tools
 
-    def resolve_node(self, tool_name: str, params: Optional[Dict] = None) -> Optional[str]:
+    def resolve_node(self, tool_name: str, params: Optional[dict] = None) -> Optional[str]:
         """
         Determine if this workspace should handle the tool call.
         Returns node_id if matched, None otherwise.
@@ -61,7 +61,7 @@ class Workspace:
 
         return None
 
-    def to_dict(self) -> Dict:
+    def to_dict(self) -> dict:
         return {
             "name": self.name,
             "node_id": self.node_id,
@@ -72,7 +72,7 @@ class Workspace:
         }
 
     @classmethod
-    def from_dict(cls, name: str, data: Dict) -> "Workspace":
+    def from_dict(cls, name: str, data: dict) -> "Workspace":
         return cls(
             name=name,
             node_id=data.get("node_id", "local"),

@@ -963,7 +963,7 @@ def _embedder_environment_hint() -> str:
 def _workspace_replace_hint(profile: Optional[str]) -> str:
     """Describe a configured remote replacement workspace, if any."""
     try:
-        import hermes_yaml as yaml
+        from hermes_cli.config_backend import config_exists, read_config_doc
         from hermes_cli.profiles import get_profile_dir
         from hermes_constants import get_hermes_home
 
@@ -971,10 +971,9 @@ def _workspace_replace_hint(profile: Optional[str]) -> str:
             Path(get_profile_dir(profile)) / "config.yaml"
             if profile else Path(get_hermes_home()) / "config.yaml"
         )
-        if not config_path.exists():
+        if not config_exists(config_path):
             return ""
-        with open(config_path, "r", encoding="utf-8") as stream:
-            config = yaml.safe_load(stream) or {}
+        config = read_config_doc(config_path) or {}
         if config.get("workspace_mode", "extend") != "replace":
             return ""
         workspace_name = config.get("active_workspace", "default")

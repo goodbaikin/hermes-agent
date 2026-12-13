@@ -736,6 +736,8 @@ include = [
   "hermes_cli.*",
   "gateway",
   "gateway.*",
+  "api_server",
+  "api_server.*",
   "tui_gateway",
   "tui_gateway.*",
   "cron",

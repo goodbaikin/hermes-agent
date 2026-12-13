@@ -171,7 +171,7 @@ def _parse_contract(body: dict[str, Any]):
 
     unknown = set(body) - _ALLOWED_GOAL_FIELDS
     if unknown:
-        return None, f"unknown goal field: {sorted(unknown)[0]}"
+        return None, f"unknown goal field: {min(unknown)}"
 
     title = body.get("title")
     if not isinstance(title, str) or not title.strip():
@@ -184,7 +184,7 @@ def _parse_contract(body: dict[str, Any]):
         return None, "contract must be an object"
     unknown_contract = set(raw_contract) - set(_CONTRACT_FIELDS)
     if unknown_contract:
-        return None, f"unknown contract field: {sorted(unknown_contract)[0]}"
+        return None, f"unknown contract field: {min(unknown_contract)}"
 
     values: dict[str, str] = {}
     for field in _CONTRACT_FIELDS:
@@ -305,7 +305,7 @@ async def handle_session_goal_action(
         return body_error
     unknown = set(body or {}) - {"action"}
     if unknown:
-        return _json_error(f"unknown action field: {sorted(unknown)[0]}", 400)
+        return _json_error(f"unknown action field: {min(unknown)}", 400)
     raw_action = (body or {}).get("action")
     action = raw_action.strip().lower() if isinstance(raw_action, str) else ""
     if action not in _ALLOWED_ACTIONS:

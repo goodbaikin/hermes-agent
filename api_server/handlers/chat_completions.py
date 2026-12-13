@@ -76,7 +76,7 @@ async def handle_chat_completions(
 
     # Extract system message (becomes ephemeral system prompt layered ON TOP of core)
     system_prompt = None
-    conversation_messages: List[Dict[str, str]] = []
+    conversation_messages: list[dict[str, str]] = []
 
     for idx, msg in enumerate(messages):
         role = msg.get("role", "")
@@ -337,8 +337,8 @@ async def write_sse_chat_completion(
     stream_q,
     agent_task,
     agent_ref=None,
-    session_id: str = None,
-    session_key: str = None,
+    session_id: Optional[str] = None,
+    session_key: Optional[str] = None,
     *,
     adapter: Any,
 ) -> web.StreamResponse:
@@ -424,7 +424,7 @@ async def write_sse_chat_completion(
         # Get usage from completed agent
         usage = {"input_tokens": 0, "output_tokens": 0, "total_tokens": 0}
         try:
-            result, agent_usage = await agent_task
+            _result, agent_usage = await agent_task
             usage = agent_usage or usage
         except Exception:
             pass

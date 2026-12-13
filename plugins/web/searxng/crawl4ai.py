@@ -55,13 +55,13 @@ class Crawl4AIExtractProvider(WebSearchProvider):
     def supports_extract(self) -> bool:
         return True
 
-    def extract(self, urls: List[str], **kwargs: Any) -> List[Dict[str, Any]]:
+    def extract(self, urls: list[str], **kwargs: Any) -> list[dict[str, Any]]:
         base_url = _get_crawl4ai_url().rstrip("/")
         if not base_url:
             raise ValueError("web.crawl4ai_url is not configured")
 
         fmt = kwargs.get("format") or "markdown"
-        results: List[Dict[str, Any]] = []
+        results: list[dict[str, Any]] = []
         for url in urls:
             try:
                 response = httpx.post(

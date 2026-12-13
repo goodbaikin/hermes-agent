@@ -14,7 +14,7 @@ class StreamEvent:
     """Base for all API server events."""
     event: str
     timestamp: float
-    data: Dict[str, Any] = field(default_factory=dict)
+    data: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass
@@ -28,7 +28,7 @@ class ToolStartedEvent(StreamEvent):
     """Emitted when a tool call starts."""
     tool: str = ""
     preview: str = ""
-    args: Optional[Dict[str, Any]] = None
+    args: Optional[dict[str, Any]] = None
 
 
 @dataclass
@@ -57,7 +57,7 @@ class EventBus:
     """
 
     def __init__(self) -> None:
-        self._handlers: Dict[str, List[Callable[[StreamEvent], None]]] = {
+        self._handlers: dict[str, list[Callable[[StreamEvent], None]]] = {
             "text_delta": [],
             "tool_started": [],
             "tool_completed": [],

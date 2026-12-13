@@ -12,7 +12,7 @@ import tempfile
 import time
 import uuid
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timezone, UTC
 from pathlib import Path
 from typing import Any
 
@@ -54,7 +54,7 @@ def summarize_output(harness: str, stdout: str, usage_file: Path | None = None) 
 
     if harness == "hermes":
         if usage_file and usage_file.exists():
-            usage = json.loads(usage_file.read_text(encoding="utf-8"))
+            usage = json.loads(usage_file.read_text(encoding="utf-8-sig"))
             completed = bool(usage.get("completed")) and not bool(usage.get("failed"))
         tool_count = None
         tool_errors = None
@@ -201,6 +201,7 @@ def _run_agent(
                 text=True,
                 capture_output=True,
                 timeout=timeout,
+                check=False,
             )
             exit_code = process.returncode
             stdout = process.stdout
@@ -230,7 +231,7 @@ def evaluate_once(
     run_id = uuid.uuid4().hex[:10]
     workspace = base.prepare_repo(task, workspace_parent)
     baseline = base.run_verifier(task, workspace)
-    started_at = datetime.now(timezone.utc).isoformat()
+    started_at = datetime.now(UTC).isoformat()
     started = time.monotonic()
     error = ""
     agent = AgentRun(False, None, {}, {"count": 0, "errors": 0}, "", "")

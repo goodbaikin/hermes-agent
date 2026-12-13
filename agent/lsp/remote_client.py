@@ -34,7 +34,7 @@ class RemoteLSPClient:
         content: str,
         language: str,
         workspace_root: Optional[str] = None,
-    ) -> List[Dict[str, Any]]:
+    ) -> list[dict[str, Any]]:
         """Run LSP diagnostics after a file write.
 
         Returns a list of diagnostic dicts with keys:
@@ -82,7 +82,7 @@ class RemoteLSPClient:
         file_path: str,
         language: str,
         workspace_root: Optional[str] = None,
-    ) -> List[Dict[str, Any]]:
+    ) -> list[dict[str, Any]]:
         """Get current diagnostics for a file (no didOpen/didChange)."""
         if workspace_root is None:
             workspace_root = str(Path(file_path).parent)
@@ -111,7 +111,7 @@ class RemoteLSPClient:
             "action": "shutdown",
         })
 
-    async def _invoke_node(self, params: Dict[str, Any]) -> Any:
+    async def _invoke_node(self, params: dict[str, Any]) -> Any:
         """Invoke the node_client via the existing node_invoke tool."""
         # Import here to avoid circular imports at module load time
         from tools.node_invoke import node_invoke
@@ -124,7 +124,7 @@ class RemoteLSPClient:
             return None
 
 
-def format_diagnostics(diagnostics: List[Dict[str, Any]], file_path: str) -> str:
+def format_diagnostics(diagnostics: list[dict[str, Any]], file_path: str) -> str:
     """Format LSP diagnostics into a human-readable string for injection."""
     if not diagnostics:
         return ""

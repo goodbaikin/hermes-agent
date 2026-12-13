@@ -95,7 +95,7 @@ def note_response_reasoning_tokens(agent: Any, response: Any) -> None:
     )
 
 
-def performance_usage(raw: Any, *, provider: str = "", api_mode: str = "") -> Dict[str, Any]:
+def performance_usage(raw: Any, *, provider: str = "", api_mode: str = "") -> dict[str, Any]:
     """Content-free canonical buckets; omitted provider fields remain unknown.
 
     Accounting's zero defaults are intentionally not evidence of measured zeros.

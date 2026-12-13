@@ -63,19 +63,19 @@ def _non_empty_text(value: Any) -> Optional[str]:
     return None
 
 
-def _workspace_from_config(config: Dict[str, Any]) -> Optional[str]:
+def _workspace_from_config(config: dict[str, Any]) -> Optional[str]:
     """Return configured workspace name, accepting both old and new keys."""
     if not isinstance(config, dict):
         return None
     return _non_empty_text(config.get("active_workspace")) or _non_empty_text(config.get("workspace"))
 
 
-def _load_yaml_config(path: Path) -> Dict[str, Any]:
+def _load_yaml_config(path: Path) -> dict[str, Any]:
     try:
-        import hermes_yaml as yaml
-        if path.exists():
-            with open(path, "r", encoding="utf-8") as f:
-                data = yaml.safe_load(f) or {}
+        from hermes_cli.config_backend import config_exists, read_config_doc
+
+        if config_exists(path):
+            data = read_config_doc(path) or {}
             if isinstance(data, dict):
                 return data
     except Exception:
@@ -304,7 +304,7 @@ def _merge_custom_provider_extra_body(agent, custom_providers: list[dict[str, An
 
 def _apply_gpt56_response_options(
     agent,
-    config: Optional[Dict[str, Any]] = None,
+    config: Optional[dict[str, Any]] = None,
 ) -> None:
     """Apply public OpenAI Responses-only GPT-5.6 request options."""
     model = str(getattr(agent, "model", "") or "").strip().lower()

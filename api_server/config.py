@@ -27,7 +27,7 @@ class APIServerConfig:
     host: str = DEFAULT_HOST
     port: int = DEFAULT_PORT
     api_key: str = ""
-    cors_origins: Tuple[str, ...] = ()
+    cors_origins: tuple[str, ...] = ()
     model_name: str = "hermes-agent"
 
     # Provider / model settings (resolved from config.yaml / env / runtime_provider)
@@ -37,17 +37,17 @@ class APIServerConfig:
     base_url: Optional[str] = None
     api_key_provider: Optional[str] = None
     command: Optional[str] = None
-    args: List[str] = field(default_factory=list)
+    args: list[str] = field(default_factory=list)
     credential_pool: Any = None
 
     # Agent behaviour
     max_iterations: int = 90
-    enabled_toolsets: List[str] = field(default_factory=list)
-    reasoning_config: Optional[Dict[str, Any]] = None
+    enabled_toolsets: list[str] = field(default_factory=list)
+    reasoning_config: Optional[dict[str, Any]] = None
     fallback_model: Any = None
 
     # Derived runtime kwargs for AIAgent
-    runtime_kwargs: Dict[str, Any] = field(default_factory=dict)
+    runtime_kwargs: dict[str, Any] = field(default_factory=dict)
 
 
 def _coerce_port(value: Any, default: int = DEFAULT_PORT) -> int:
@@ -57,7 +57,7 @@ def _coerce_port(value: Any, default: int = DEFAULT_PORT) -> int:
         return default
 
 
-def _parse_cors_origins(value: Any) -> Tuple[str, ...]:
+def _parse_cors_origins(value: Any) -> tuple[str, ...]:
     if not value:
         return ()
     if isinstance(value, str):
@@ -69,7 +69,7 @@ def _parse_cors_origins(value: Any) -> Tuple[str, ...]:
     return tuple(str(item).strip() for item in items if str(item).strip())
 
 
-def _resolve_model_name(explicit: str, config: Dict[str, Any]) -> str:
+def _resolve_model_name(explicit: str, config: dict[str, Any]) -> str:
     if explicit and explicit.strip():
         return explicit.strip()
     try:
@@ -82,7 +82,7 @@ def _resolve_model_name(explicit: str, config: Dict[str, Any]) -> str:
     return "hermes-agent"
 
 
-def _resolve_model(config: Dict[str, Any]) -> str:
+def _resolve_model(config: dict[str, Any]) -> str:
     model_cfg = config.get("model", {})
     if isinstance(model_cfg, str):
         return model_cfg.strip()
@@ -91,7 +91,7 @@ def _resolve_model(config: Dict[str, Any]) -> str:
     return ""
 
 
-def _load_reasoning_config(config: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+def _load_reasoning_config(config: dict[str, Any]) -> Optional[dict[str, Any]]:
     effort = ""
     try:
         from hermes_cli.config import cfg_get
@@ -104,12 +104,12 @@ def _load_reasoning_config(config: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     return result
 
 
-def _load_fallback_model(config: Dict[str, Any]) -> Any:
+def _load_fallback_model(config: dict[str, Any]) -> Any:
     fb = config.get("fallback_providers") or config.get("fallback_model") or None
     return fb
 
 
-def _try_resolve_fallback_provider() -> Optional[Dict[str, Any]]:
+def _try_resolve_fallback_provider() -> Optional[dict[str, Any]]:
     from hermes_cli.runtime_provider import resolve_runtime_provider
     try:
         cfg = read_raw_config()
@@ -144,7 +144,7 @@ def _try_resolve_fallback_provider() -> Optional[Dict[str, Any]]:
     return None
 
 
-def _resolve_runtime_provider() -> Dict[str, Any]:
+def _resolve_runtime_provider() -> dict[str, Any]:
     from hermes_cli.runtime_provider import (
         resolve_runtime_provider as _resolve,
         format_runtime_provider_error,
@@ -174,7 +174,7 @@ def _resolve_runtime_provider() -> Dict[str, Any]:
 
 
 def load_api_server_config(
-    extra: Optional[Dict[str, Any]] = None,
+    extra: Optional[dict[str, Any]] = None,
     env_prefix: str = "API_SERVER_",
 ) -> APIServerConfig:
     """Resolve API Server configuration without importing gateway.run.
@@ -205,7 +205,7 @@ def load_api_server_config(
     model = _resolve_model(user_config)
 
     # Toolsets
-    enabled_toolsets: List[str] = []
+    enabled_toolsets: list[str] = []
     try:
         from hermes_cli.tools_config import _get_platform_tools
         enabled_toolsets = sorted(_get_platform_tools(user_config, "api_server"))

@@ -63,7 +63,7 @@ def replay(tmp_path, monkeypatch, request):
 
 
 def test_real_wire_prefix_and_retained_anchors(replay):
-    agent, c, messages, captured, calls, state, config = replay
+    agent, c, messages, captured, calls, _state, _config = replay
     original = copy.deepcopy(messages)
     main = assemble_api_request(agent, messages=messages, current_turn_user_idx=-1, _ext_prefetch_cache=None,
                                _plugin_user_context=None, moa_config=None, active_system_prompt=agent._cached_system_prompt,
@@ -83,7 +83,7 @@ def test_real_wire_prefix_and_retained_anchors(replay):
 
 
 def test_full_compress_keeps_head_tail_and_summary_anchors(replay):
-    agent, c, messages, captured, calls, state, config = replay
+    agent, c, messages, captured, calls, _state, _config = replay
     messages.extend({"role": "user" if i % 2 == 0 else "assistant", "content": f"anchor {i}: " + "work " * 80}
                     for i in range(16))
     original = copy.deepcopy(messages)

@@ -46,9 +46,9 @@ _AGENT_RUN_TIMEOUT_SECONDS = 600  # 10 minutes max per run
 class _BufferedEvent:
     """Single event with monotonic offset for diff sync."""
 
-    __slots__ = ("offset", "timestamp", "event", "data")
+    __slots__ = ("data", "event", "offset", "timestamp")
 
-    def __init__(self, offset: int, event: str, data: Dict[str, Any]) -> None:
+    def __init__(self, offset: int, event: str, data: dict[str, Any]) -> None:
         self.offset = offset
         self.timestamp = time.monotonic()
         self.event = event
@@ -73,7 +73,7 @@ class SessionConnection:
         self._agent_busy = False
 
         # --- Downstream WebSockets ---
-        self._browsers: Set["WebSocketResponseType"] = set()
+        self._browsers: set[WebSocketResponseType] = set()
 
         # --- Event buffer ---
         self._buffer: deque[_BufferedEvent] = deque(maxlen=_MAX_BUFFER_EVENTS)
@@ -84,7 +84,7 @@ class SessionConnection:
     # Buffer
     # ------------------------------------------------------------------
 
-    def _append_event(self, event: str, data: Dict[str, Any]) -> _BufferedEvent:
+    def _append_event(self, event: str, data: dict[str, Any]) -> _BufferedEvent:
         bev = _BufferedEvent(self._next_offset, event, data)
         self._next_offset += 1
         self._buffer.append(bev)
@@ -95,7 +95,7 @@ class SessionConnection:
             self._buffer.popleft()
         return bev
 
-    def get_events_since(self, since: int) -> List[_BufferedEvent]:
+    def get_events_since(self, since: int) -> list[_BufferedEvent]:
         """Return buffered events with offset >= since."""
         return [ev for ev in self._buffer if ev.offset >= since]
 
@@ -119,7 +119,7 @@ class SessionConnection:
 
     async def broadcast(self, payload: str) -> None:
         """Send JSON payload to all connected browsers."""
-        dead: List["WebSocketResponseType"] = []
+        dead: list[WebSocketResponseType] = []
         async with self._lock:
             browsers = list(self._browsers)
         for ws in browsers:
@@ -132,7 +132,7 @@ class SessionConnection:
                 for ws in dead:
                     self._browsers.discard(ws)
 
-    async def broadcast_event(self, event: str, data: Dict[str, Any]) -> None:
+    async def broadcast_event(self, event: str, data: dict[str, Any]) -> None:
         bev = self._append_event(event, data)
         await self.broadcast(bev.to_json())
 
@@ -147,7 +147,7 @@ class SessionConnection:
     async def start_agent_run(
         self,
         message: str,
-        attachments: Optional[List[Dict[str, Any]]],
+        attachments: Optional[list[dict[str, Any]]],
         system_message: Optional[str],
         create_agent_fn,
         get_session_db_fn,
@@ -175,7 +175,7 @@ class SessionConnection:
     async def _run_agent(
         self,
         message: str,
-        attachments: Optional[List[Dict[str, Any]]],
+        attachments: Optional[list[dict[str, Any]]],
         system_message: Optional[str],
         create_agent_fn,
         get_session_db_fn,
@@ -204,10 +204,10 @@ class SessionConnection:
         assistant_message_id = f"msg_asst_{uuid.uuid4().hex}"
         user_message_id = f"msg_user_{uuid.uuid4().hex}"
 
-        def _encode_sse(event_name: str, payload: Dict[str, Any]) -> bytes:
-            return f"event: {event_name}\ndata: {json.dumps(payload, ensure_ascii=False)}\n\n".encode("utf-8")
+        def _encode_sse(event_name: str, payload: dict[str, Any]) -> bytes:
+            return f"event: {event_name}\ndata: {json.dumps(payload, ensure_ascii=False)}\n\n".encode()
 
-        def _queue_event(event_name: str, payload: Dict[str, Any]) -> None:
+        def _queue_event(event_name: str, payload: dict[str, Any]) -> None:
             stream_q.put(_encode_sse(event_name, payload))
 
         def _on_delta(delta):
@@ -482,7 +482,7 @@ class ConnectionManager:
     """
 
     def __init__(self) -> None:
-        self._sessions: Dict[str, SessionConnection] = {}
+        self._sessions: dict[str, SessionConnection] = {}
         self._lock = asyncio.Lock()
         self._cleanup_task: Optional[asyncio.Task] = None
 
@@ -636,7 +636,7 @@ class ConnectionManager:
     async def _cleanup_loop(self) -> None:
         while True:
             await asyncio.sleep(60)
-            dead_sessions: List[str] = []
+            dead_sessions: list[str] = []
             async with self._lock:
                 for sid, conn in list(self._sessions.items()):
                     if conn.is_idle:

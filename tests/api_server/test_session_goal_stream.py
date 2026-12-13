@@ -98,7 +98,7 @@ async def read_event(response, name):
     ("exception", 1, "paused"), ("wait-budget", 1, "paused"),
 ])
 async def test_goal_loop_contracts_and_terminal_lifecycle(runtime, monkeypatch, scenario, turns, status):
-    server, db, app, state, calls, created = runtime
+    server, _db, app, state, calls, created = runtime
     judged = []
 
     def judge(goal, response, **kwargs):
@@ -160,7 +160,7 @@ async def test_goal_loop_contracts_and_terminal_lifecycle(runtime, monkeypatch, 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("phase", ["turn", "judge", "wait"])
 async def test_duplicate_guard_and_interrupt_in_every_phase(runtime, monkeypatch, phase):
-    server, db, app, state, calls, created = runtime
+    server, _db, app, state, calls, _created = runtime
     manager = goals.GoalManager("root")
     manager.set("bounded work")
     entered = threading.Event()
@@ -241,7 +241,7 @@ async def test_goal_controls_during_running_turn_judge_and_wait(runtime, monkeyp
 
 @pytest.mark.asyncio
 async def test_upstream_disconnect_pauses_and_keeps_lease_until_worker_exits(runtime, monkeypatch):
-    server, db, app, state, calls, created = runtime
+    server, _db, app, state, calls, created = runtime
     goals.GoalManager("root").set("work")
     state.hold = threading.Event()
     monkeypatch.setattr(session_chat, "CHAT_COMPLETIONS_SSE_KEEPALIVE_SECONDS", 0.01)

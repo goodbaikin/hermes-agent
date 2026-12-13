@@ -25,7 +25,7 @@ import urllib.error
 import urllib.request
 import uuid
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timezone, UTC
 from pathlib import Path
 from typing import Any, Iterable
 
@@ -108,6 +108,7 @@ def _run(
         text=True,
         capture_output=True,
         timeout=timeout,
+        check=False,
     )
     if check and result.returncode != 0:
         raise EvaluationError(
@@ -121,7 +122,7 @@ def load_tasks(tasks_dir: Path, selected: Iterable[str]) -> list[dict[str, Any]]
     requested = list(selected)
     available: dict[str, dict[str, Any]] = {}
     for path in sorted(tasks_dir.glob("*.json")):
-        task = json.loads(path.read_text(encoding="utf-8"))
+        task = json.loads(path.read_text(encoding="utf-8-sig"))
         task_id = str(task.get("id") or "").strip()
         if not task_id:
             raise EvaluationError(f"Task has no id: {path}")
@@ -238,7 +239,7 @@ def git_changes(workspace: Path) -> dict[str, Any]:
         candidate = workspace / path
         if candidate.is_file():
             try:
-                added += len(candidate.read_text(encoding="utf-8").splitlines())
+                added += len(candidate.read_text(encoding="utf-8-sig").splitlines())
             except (OSError, UnicodeDecodeError):
                 pass
     return {
@@ -408,7 +409,7 @@ def evaluate_once(
     workspace = prepare_repo(task, workspace_parent)
     session_id = ""
     session_ids: list[str] = []
-    started_wall = datetime.now(timezone.utc).isoformat()
+    started_wall = datetime.now(UTC).isoformat()
     started = time.monotonic()
     baseline = run_verifier(task, workspace)
     chat: dict[str, Any] = {}

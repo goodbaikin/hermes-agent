@@ -41,7 +41,7 @@ NUDGE_COOLDOWN_DAYS = 14
 ACCURACY_THRESHOLD = 0.5  # below this = bias detected
 
 # Domain inference rules: (tool_name_predicate, arg_predicate, domain)
-_DOMAIN_RULES: List[Tuple[str, Optional[str], str]] = [
+_DOMAIN_RULES: list[tuple[str, Optional[str], str]] = [
     # node operations
     ("node_invoke", None, "node_operations"),
     ("node_lib", None, "node_operations"),
@@ -189,7 +189,7 @@ class CalibrationDB:
 
     # -- Aggregation / bias detection ---------------------------------------
 
-    def get_domain_stats(self, domain: str) -> Dict[str, Any]:
+    def get_domain_stats(self, domain: str) -> dict[str, Any]:
         """Return {total, success_count, failure_count, accuracy} for a domain."""
         with self._lock:
             with self._conn() as conn:
@@ -216,7 +216,7 @@ class CalibrationDB:
             "accuracy": accuracy,
         }
 
-    def detect_bias_patterns(self) -> List[Dict[str, Any]]:
+    def detect_bias_patterns(self) -> list[dict[str, Any]]:
         """Scan all domains and return those with accuracy below threshold."""
         with self._lock:
             with self._conn() as conn:
@@ -268,7 +268,7 @@ class CalibrationDB:
                 )
                 conn.commit()
 
-    def get_active_bias_patterns(self) -> List[Dict[str, Any]]:
+    def get_active_bias_patterns(self) -> list[dict[str, Any]]:
         """Return all currently active bias patterns."""
         with self._lock:
             with self._conn() as conn:
@@ -282,7 +282,7 @@ class CalibrationDB:
                 ).fetchall()
         return [dict(r) for r in rows]
 
-    def get_bias_pattern(self, domain: str) -> Optional[Dict[str, Any]]:
+    def get_bias_pattern(self, domain: str) -> Optional[dict[str, Any]]:
         """Return a specific bias pattern, or None."""
         with self._lock:
             with self._conn() as conn:
@@ -386,7 +386,7 @@ CREATE INDEX IF NOT EXISTS idx_nudge_domain_fired ON nudge_log(domain, fired_at)
 # Domain inference
 # ---------------------------------------------------------------------------
 
-def infer_domain(tool_name: str, args: Dict[str, Any]) -> str:
+def infer_domain(tool_name: str, args: dict[str, Any]) -> str:
     """Infer the domain from tool name and arguments."""
     args_json = json.dumps(args, ensure_ascii=False, default=str)
 
@@ -402,7 +402,7 @@ def infer_domain(tool_name: str, args: Dict[str, Any]) -> str:
     return "general"
 
 
-def _is_success(result: str) -> Tuple[bool, Optional[str]]:
+def _is_success(result: str) -> tuple[bool, Optional[str]]:
     """Parse a tool result string and determine success/failure.
 
     Returns (success: bool, error_type: str|None).
@@ -470,7 +470,7 @@ def _now_iso() -> str:
 
 def post_tool_call(
     tool_name: str,
-    args: Dict[str, Any],
+    args: dict[str, Any],
     result: str,
     task_id: str = "",
     session_id: str = "",
@@ -509,12 +509,12 @@ def post_tool_call(
 
 def pre_tool_call(
     tool_name: str,
-    args: Dict[str, Any],
+    args: dict[str, Any],
     task_id: str = "",
     session_id: str = "",
     tool_call_id: str = "",
     **kwargs: Any,
-) -> Optional[Dict[str, Any]]:
+) -> Optional[dict[str, Any]]:
     """Check for active bias patterns and stage a nudge if needed.
 
     Also detects repetitive tool-call loops.  The nudge is stored thread-locally
@@ -571,7 +571,7 @@ def pre_tool_call(
 
 def transform_tool_result(
     tool_name: str,
-    args: Dict[str, Any],
+    args: dict[str, Any],
     result: str,
     task_id: str = "",
     session_id: str = "",
@@ -615,11 +615,11 @@ _LOOP_WINDOW_SIZE = 20       # keep last N calls in memory
 _LOOP_REPEAT_THRESHOLD = 3   # same (tool, args) this many times = loop
 _LOOP_TIME_WINDOW_SEC = 120  # within this many seconds
 
-_loop_history: List[Dict[str, Any]] = []
+_loop_history: list[dict[str, Any]] = []
 _loop_history_lock = threading.Lock()
 
 
-def _detect_loop(tool_name: str, args: Dict[str, Any]) -> Optional[str]:
+def _detect_loop(tool_name: str, args: dict[str, Any]) -> Optional[str]:
     """Check if the same tool+args has been called repeatedly in a short window.
 
     Returns a warning message if a loop is detected, else None.

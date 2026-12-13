@@ -43,7 +43,7 @@ def _union_ms(intervals) -> Optional[int]:
     return round(sum(end - start for start, end in merged) * 1000) if merged else None
 
 
-def _performance(rows: list[Dict[str, Any]], agent: Any, turn: Dict[str, Any]) -> Dict[str, Any]:
+def _performance(rows: list[dict[str, Any]], agent: Any, turn: dict[str, Any]) -> dict[str, Any]:
     """Allowlisted latest instrumented turn; transcript spans are not execution timers."""
     start_index = next((i for i in range(len(rows) - 1, -1, -1) if rows[i].get("role") == "user"), len(rows))
     rows = rows[start_index:]
@@ -118,7 +118,7 @@ def _safe_endpoint(value: Any) -> str:
         return ""
 
 
-def _effective_reasoning(agent: Any, model_config: Dict[str, Any]) -> Dict[str, Any]:
+def _effective_reasoning(agent: Any, model_config: dict[str, Any]) -> dict[str, Any]:
     value = getattr(agent, "reasoning_config", None) if agent is not None else None
     if not isinstance(value, dict):
         value = model_config.get("reasoning_config")
@@ -141,7 +141,7 @@ def _tool_name(call: Any) -> str:
     return str(call.get("name") or "tool")
 
 
-def _latest_turn(messages: list[Dict[str, Any]], is_running: bool) -> Dict[str, Any]:
+def _latest_turn(messages: list[dict[str, Any]], is_running: bool) -> dict[str, Any]:
     start_index = -1
     for index in range(len(messages) - 1, -1, -1):
         if messages[index].get("role") == "user":
@@ -156,8 +156,8 @@ def _latest_turn(messages: list[Dict[str, Any]], is_running: bool) -> Dict[str, 
         if finished_at is not None:
             break
 
-    results_by_id: Dict[str, Dict[str, Any]] = {}
-    unmatched_results: list[Dict[str, Any]] = []
+    results_by_id: dict[str, dict[str, Any]] = {}
+    unmatched_results: list[dict[str, Any]] = []
     for message in turn:
         if message.get("role") != "tool":
             continue
@@ -229,7 +229,7 @@ def _latest_turn(messages: list[Dict[str, Any]], is_running: bool) -> Dict[str, 
     }
 
 
-def _execution_context(session: Dict[str, Any], agent: Any) -> Dict[str, Any]:
+def _execution_context(session: dict[str, Any], agent: Any) -> dict[str, Any]:
     profile = str(
         (getattr(agent, "profile", None) if agent is not None else None)
         or session.get("profile")
@@ -293,14 +293,14 @@ def _execution_context(session: Dict[str, Any], agent: Any) -> Dict[str, Any]:
 
 
 def build_session_inspector(
-    session: Dict[str, Any],
-    messages: Iterable[Dict[str, Any]],
+    session: dict[str, Any],
+    messages: Iterable[dict[str, Any]],
     *,
     agent: Any = None,
     is_running: bool = False,
-    context_breakdown: Optional[Dict[str, Any]] = None,
+    context_breakdown: Optional[dict[str, Any]] = None,
     lineage_ids: Optional[list[str]] = None,
-) -> Dict[str, Any]:
+) -> dict[str, Any]:
     """Build a client-safe inspector payload from persisted and live state.
 
     Tool arguments, tool results, system prompts, and credentials are deliberately

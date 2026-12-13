@@ -7,9 +7,10 @@ switching via CLI flag or slash command.
 
 import threading
 from pathlib import Path
-from typing import Optional
+from typing import Any, Optional
 
 from agent.workspace import Workspace
+from hermes_cli.config_backend import config_exists, config_version_or_none, read_config_doc
 
 
 class WorkspaceManager:
@@ -18,7 +19,7 @@ class WorkspaceManager:
     _instance = None  # Backward-compatible reference to the most recent instance.
     _instances: dict[str, "WorkspaceManager"] = {}
     _lock = threading.Lock()
-    _config_version: tuple[int, int, int, int] | None
+    _config_version: tuple[Any, ...] | None
 
     @staticmethod
     def _home_key() -> str:
@@ -32,11 +33,7 @@ class WorkspaceManager:
     def __new__(cls):
         home_key = cls._home_key()
         with cls._lock:
-            try:
-                stat = (Path(home_key) / "config.yaml").stat()
-                version = (stat.st_dev, stat.st_ino, stat.st_mtime_ns, stat.st_size)
-            except OSError:
-                version = None
+            version = config_version_or_none(Path(home_key) / "config.yaml")
             instance = cls._instances.get(home_key)
             # Config writes are atomic replacements. Publish a new snapshot so
             # in-flight callers never see a partially reloaded workspace map.
@@ -68,13 +65,10 @@ class WorkspaceManager:
         """Load workspaces from config.yaml."""
         try:
             from hermes_constants import get_hermes_home
-            import hermes_yaml as yaml
-            import os
 
-            config_path = os.path.join(get_hermes_home(), "config.yaml")
-            if os.path.exists(config_path):
-                with open(config_path, "r", encoding="utf-8") as f:
-                    config = yaml.safe_load(f) or {}
+            config_path = Path(get_hermes_home()) / "config.yaml"
+            if config_exists(config_path):
+                config = read_config_doc(config_path) or {}
 
                 workspaces = config.get("workspaces", {})
                 for name, data in workspaces.items():
@@ -85,7 +79,7 @@ class WorkspaceManager:
                     self._workspaces["default"] = Workspace(
                         name="default",
                         node_id="local",
-                        path_prefixes=["~/", "/tmp/"],
+                        path_prefixes=["~/", "/tmp/"],  # no-tmp: ok — host paths the local workspace owns, not scratch
                         description="ローカルマシン",
                     )
                 
@@ -98,7 +92,7 @@ class WorkspaceManager:
             self._workspaces["default"] = Workspace(
                 name="default",
                 node_id="local",
-                path_prefixes=["~/", "/tmp/"],
+                path_prefixes=["~/", "/tmp/"],  # no-tmp: ok — host paths the local workspace owns, not scratch
                 description="ローカルマシン",
             )
             self._active = "default"
@@ -178,13 +172,10 @@ def get_profile_default_workspace() -> Optional[str]:
     """
     try:
         from hermes_constants import get_hermes_home
-        import hermes_yaml as yaml
-        import os
 
-        config_path = os.path.join(get_hermes_home(), "config.yaml")
-        if os.path.exists(config_path):
-            with open(config_path, "r", encoding="utf-8") as f:
-                config = yaml.safe_load(f) or {}
+        config_path = Path(get_hermes_home()) / "config.yaml"
+        if config_exists(config_path):
+            config = read_config_doc(config_path) or {}
             return config.get("active_workspace")
     except Exception:
         pass

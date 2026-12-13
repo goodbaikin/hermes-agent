@@ -1190,7 +1190,7 @@ def test_project_remote_env_launch_preserves_workspace_and_outer_exports(tmp_pat
     )
     assert token not in command
     env = {"PATH": os.defpath, "PYTHONPATH": "/inherited path"}
-    result = subprocess.run(["/bin/sh", "-c", command], env=env, capture_output=True, text=True)
+    result = subprocess.run(["/bin/sh", "-c", command], env=env, capture_output=True, text=True, check=False)
     assert result.returncode == 7, result.stderr
     payload = json.loads(result.stdout)
     assert payload == {
@@ -1200,7 +1200,7 @@ def test_project_remote_env_launch_preserves_workspace_and_outer_exports(tmp_pat
     }
     outer = subprocess.run(
         ["/bin/sh", "-c", command + ' ; printf "OUTER:%s\\n" "${HERMES_RPC_TOKEN:-}"'],
-        env=env, capture_output=True, text=True,
+        env=env, capture_output=True, text=True, check=False,
     )
     assert outer.stdout.splitlines()[-1] == "OUTER:"
     assert (sandbox / "sandbox.env").stat().st_mode & 0o777 == 0o600

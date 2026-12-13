@@ -7,7 +7,7 @@ from tools import node_invoke
 def _nodes(monkeypatch, nodes):
     monkeypatch.setattr(node_invoke, "_api_request", lambda path, **kw: {"ok": True, "nodes": nodes})
     monkeypatch.setattr(node_invoke, "API_BASE", "http://127.0.0.1:8642")
-    monkeypatch.setattr(node_invoke, "API_KEY", "k&y")
+    monkeypatch.setenv("API_SERVER_KEY", "k&y")
 
 
 def test_routes_to_the_latest_shared_node_unless_an_operator_override_is_set(monkeypatch):

@@ -1861,7 +1861,9 @@ class StandaloneAPIServer:
         from api_server.handlers.ws_node import handle_ws_node
         return await handle_ws_node(request, api_key=self._api_key)
 
-    async def _handle_browser_cdp_ws(self, request: "web.Request") -> "web.StreamResponse":
+    async def _handle_browser_cdp_ws(
+        self, request: "web.Request",  # ty: ignore[missing-union-attribute]
+    ) -> "web.StreamResponse":  # ty: ignore[missing-union-attribute]
         """GET /v1/nodes/{node_id}/browser/cdp -- CDP relay for a node's shared browser tabs."""
         from api_server.browser_relay import handle_browser_cdp_ws
         return await handle_browser_cdp_ws(request, api_key=self._api_key)

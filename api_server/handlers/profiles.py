@@ -1,5 +1,6 @@
 """Profile handlers for the API Server."""
 
+import asyncio
 import logging
 from typing import Any, Dict, List
 
@@ -8,7 +9,7 @@ from aiohttp import web
 logger = logging.getLogger(__name__)
 
 
-def _profile_to_dict(p: Any) -> Dict[str, Any]:
+def _profile_to_dict(p: Any) -> dict[str, Any]:
     """Serialize a ProfileInfo object to a JSON-friendly dict."""
     return {
         "id": p.name,
@@ -57,16 +58,15 @@ async def handle_get_profile_config(
         return web.json_response({"error": "Profile name required"}, status=400)
 
     try:
+        from hermes_cli.config_backend import config_exists, read_config_doc
         from hermes_cli.profiles import get_profile_dir
-        import hermes_yaml as yaml
 
         profile_dir = get_profile_dir(name)
         config_path = profile_dir / "config.yaml"
-        if not config_path.exists():
+        if not config_exists(config_path):
             return web.json_response({"error": "Profile not found"}, status=404)
 
-        with open(config_path, "r", encoding="utf-8") as f:
-            config = yaml.safe_load(f) or {}
+        config = await asyncio.to_thread(read_config_doc, config_path) or {}
 
         active_workspace = config.get("active_workspace") or config.get("workspace")
         workspaces = config.get("workspaces", {})

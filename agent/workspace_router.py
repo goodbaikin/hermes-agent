@@ -11,6 +11,7 @@ Target tools: read_file, write_file, patch, search_files, terminal, execute_code
 import json
 import logging
 import os
+from pathlib import Path
 from typing import Any, Optional
 
 from agent.workspace_manager import get_workspace_manager
@@ -27,14 +28,12 @@ _WORKSPACE_TOOLS = {
 def _get_workspace_mode() -> str:
     """Read workspace_mode from config. Defaults to 'extend'."""
     try:
+        from hermes_cli.config_backend import config_exists, read_config_doc
         from hermes_constants import get_hermes_home
-        import hermes_yaml as yaml
-        import os
 
-        config_path = os.path.join(get_hermes_home(), "config.yaml")
-        if os.path.exists(config_path):
-            with open(config_path, "r", encoding="utf-8") as f:
-                config = yaml.safe_load(f) or {}
+        config_path = Path(get_hermes_home()) / "config.yaml"
+        if config_exists(config_path):
+            config = read_config_doc(config_path) or {}
             return config.get("workspace_mode", "extend")
     except Exception:
         pass
@@ -253,6 +252,7 @@ def _route_execute_code(node_id: str, params: dict[str, Any]) -> str:
         py_cmd = f"python -X utf8 {temp_name}"
         rm_cmd = f"Remove-Item -Path '{temp_name}' -Force -ErrorAction SilentlyContinue"
     else:
+        # no-tmp: ok — a path on the remote Linux node, which has no Hermes scratch dir
         temp_name = f"/tmp/hermes_workspace_{uuid.uuid4().hex[:8]}.py"
         py_cmd = f"python3 {temp_name}"
         rm_cmd = f"rm -f {temp_name}"

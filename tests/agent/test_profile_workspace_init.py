@@ -9,8 +9,8 @@ from hermes_constants import get_hermes_home
 
 
 def test_aiagent_resolves_profile_configured_workspace(monkeypatch, tmp_path):
-    import agent.agent_init as agent_init
-    import hermes_cli.profiles as profiles
+    from agent import agent_init
+    from hermes_cli import profiles
 
     default_dir = tmp_path / "default"
     profile_dir = tmp_path / "profiles" / "webui-lite-eng"
@@ -30,8 +30,8 @@ def test_aiagent_resolves_profile_configured_workspace(monkeypatch, tmp_path):
 
 @pytest.mark.parametrize("same_home, profile_workspace", [(True, ""), (True, "dev"), (False, ""), (False, "dev")])
 def test_workspace_config_reads_only_needed_unique_paths(monkeypatch, tmp_path, same_home, profile_workspace):
-    import agent.agent_init as agent_init
-    import hermes_cli.profiles as profiles
+    from agent import agent_init
+    from hermes_cli import profiles
 
     home = tmp_path / "home"
     profile_home = home if same_home else tmp_path / "profile"
@@ -59,12 +59,12 @@ def test_workspace_config_reads_only_needed_unique_paths(monkeypatch, tmp_path, 
 def test_aiagent_accepts_profile_workspace_and_forwards(monkeypatch):
     captured = {}
 
-    import agent.agent_init as agent_init
+    from agent import agent_init
 
     def fake_init(agent, **kwargs):
         captured.update(kwargs)
-        setattr(agent, "profile", kwargs.get("profile"))
-        setattr(agent, "_workspace", kwargs.get("workspace"))
+        agent.profile = kwargs.get("profile")
+        agent._workspace = kwargs.get("workspace")
 
     monkeypatch.setattr(agent_init, "init_agent", fake_init)
 
@@ -76,20 +76,20 @@ def test_aiagent_accepts_profile_workspace_and_forwards(monkeypatch):
 
     assert captured["profile"] == "webui-lite-eng"
     assert captured["workspace"] == "dev"
-    assert getattr(agent, "profile") == "webui-lite-eng"
-    assert getattr(agent, "_workspace") == "dev"
+    assert agent.profile == "webui-lite-eng"
+    assert agent._workspace == "dev"
 
 
 def test_run_conversation_binds_agent_workspace_context(monkeypatch):
     captured = {}
 
-    import agent.agent_init as agent_init
-    import agent.conversation_loop as conversation_loop
+    from agent import agent_init
+    from agent import conversation_loop
     from agent.workspace_context import get_workspace
 
     def fake_init(agent, **kwargs):
-        setattr(agent, "profile", kwargs.get("profile"))
-        setattr(agent, "_workspace", kwargs.get("workspace"))
+        agent.profile = kwargs.get("profile")
+        agent._workspace = kwargs.get("workspace")
 
     def fake_run_conversation(agent, *args, **kwargs):
         captured["workspace_during_turn"] = get_workspace()
@@ -117,8 +117,8 @@ def test_run_conversation_binds_agent_hermes_home_context(monkeypatch, tmp_path)
     profile_home.mkdir(parents=True)
     ambient_home = get_hermes_home()
 
-    import agent.agent_init as agent_init
-    import agent.conversation_loop as conversation_loop
+    from agent import agent_init
+    from agent import conversation_loop
 
     def fake_init(agent, **kwargs):
         agent.profile = kwargs.get("profile")
@@ -153,8 +153,8 @@ def test_concurrent_agents_keep_profile_homes_isolated(monkeypatch, tmp_path):
         home.mkdir(parents=True)
     barrier = threading.Barrier(2)
 
-    import agent.agent_init as agent_init
-    import agent.conversation_loop as conversation_loop
+    from agent import agent_init
+    from agent import conversation_loop
 
     def fake_init(agent, **kwargs):
         profile = str(kwargs.get("profile") or "")

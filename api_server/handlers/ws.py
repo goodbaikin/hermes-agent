@@ -101,7 +101,7 @@ async def handle_ws_real(request: web.Request, api_key: str = "") -> web.WebSock
                 platform = params.get("client", {}).get("platform", "unknown")
                 version = params.get("client", {}).get("version", "unknown")
 
-                def send_fn(payload: Dict[str, Any]) -> None:
+                def send_fn(payload: dict[str, Any]) -> None:
                     asyncio.create_task(ws.send_str(json.dumps(payload)))
 
                 node_session = NodeSession(

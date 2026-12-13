@@ -33,7 +33,7 @@ _CONTEXT_FILES = (
 def _load_yaml(path: Path) -> dict[str, Any]:
     if not path.exists():
         return {}
-    value = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    value = yaml.safe_load(path.read_text(encoding="utf-8-sig")) or {}
     return value if isinstance(value, dict) else {}
 
 
@@ -41,7 +41,7 @@ def _file_info(root: Path, relative: str) -> dict[str, Any] | None:
     path = root / relative
     if not path.is_file():
         return None
-    content = path.read_text(encoding="utf-8", errors="replace")
+    content = path.read_text(encoding="utf-8-sig", errors="replace")
     return {
         "path": str(path),
         "relative_path": relative,

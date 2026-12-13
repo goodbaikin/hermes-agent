@@ -36,8 +36,8 @@ class SSEWriter:
     def __init__(
         self,
         request: "web.Request",
-        cors_headers: Optional[Dict[str, str]] = None,
-        extra_headers: Optional[Dict[str, str]] = None,
+        cors_headers: Optional[dict[str, str]] = None,
+        extra_headers: Optional[dict[str, str]] = None,
         keepalive_interval: float = CHAT_COMPLETIONS_SSE_KEEPALIVE_SECONDS,
     ):
         self._request = request
@@ -45,7 +45,7 @@ class SSEWriter:
         self._last_activity = time.monotonic()
         self._closed = False
 
-        headers: Dict[str, str] = {
+        headers: dict[str, str] = {
             "Content-Type": "text/event-stream",
             "Cache-Control": "no-cache",
             "X-Accel-Buffering": "no",
@@ -55,7 +55,7 @@ class SSEWriter:
         if extra_headers:
             headers.update(extra_headers)
         self._headers = headers
-        self._response: Optional["web.StreamResponse"] = None
+        self._response: Optional[web.StreamResponse] = None
 
     async def prepare(self) -> "web.StreamResponse":
         """Prepare the StreamResponse and return it."""
@@ -66,7 +66,7 @@ class SSEWriter:
         self._last_activity = time.monotonic()
         return self._response
 
-    async def write_event(self, event_type: str, data: Dict[str, Any]) -> None:
+    async def write_event(self, event_type: str, data: dict[str, Any]) -> None:
         """Write a named SSE event."""
         if self._closed or self._response is None:
             return
@@ -74,7 +74,7 @@ class SSEWriter:
         await self._response.write(payload.encode())
         self._last_activity = time.monotonic()
 
-    async def write_data(self, data: Dict[str, Any]) -> None:
+    async def write_data(self, data: dict[str, Any]) -> None:
         """Write a default ``data:`` SSE chunk."""
         if self._closed or self._response is None:
             return
@@ -151,7 +151,7 @@ class SSEWriter:
         await self.close()
 
 
-def build_cors_headers(origin: str, allowed_origins: tuple[str, ...]) -> Optional[Dict[str, str]]:
+def build_cors_headers(origin: str, allowed_origins: tuple[str, ...]) -> Optional[dict[str, str]]:
     """Return CORS headers dict for an allowed origin, or None."""
     if not origin or not allowed_origins:
         return None

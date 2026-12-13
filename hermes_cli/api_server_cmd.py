@@ -12,6 +12,8 @@ import sys
 import time
 from pathlib import Path
 
+import psutil
+
 from hermes_logging import setup_logging
 
 logger = logging.getLogger(__name__)
@@ -86,7 +88,10 @@ def _cmd_run(args):
         loop.stop()
 
     for sig in (signal.SIGINT, signal.SIGTERM):
-        loop.add_signal_handler(sig, lambda s=sig: _shutdown(s))
+        try:
+            loop.add_signal_handler(sig, lambda s=sig: _shutdown(s))  # windows-footgun: ok
+        except NotImplementedError:
+            break  # Windows: Ctrl+C still ends run_until_complete with KeyboardInterrupt
 
     try:
         loop.run_until_complete(_run())
@@ -121,6 +126,7 @@ def _cmd_stop(args):
             ["pgrep", "-f", "hermes api-server run"],
             capture_output=True,
             text=True,
+            check=False,
         )
         pids = [p.strip() for p in result.stdout.strip().split("\n") if p.strip()]
         if not pids:
@@ -131,11 +137,9 @@ def _cmd_stop(args):
             os.kill(int(pid), signal.SIGTERM)
             # Wait briefly for graceful shutdown
             for _ in range(10):
-                try:
-                    os.kill(int(pid), 0)
-                    time.sleep(0.2)
-                except ProcessLookupError:
+                if not psutil.pid_exists(int(pid)):
                     break
+                time.sleep(0.2)
         print("API server stopped.")
     except Exception as exc:
         logger.error("Failed to stop API server: %s", exc)

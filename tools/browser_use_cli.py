@@ -23,6 +23,7 @@ import threading
 import time
 from pathlib import Path
 from typing import Any, Callable, Dict, List, NamedTuple, Optional
+from urllib.parse import quote
 
 from hermes_cli.process_identity import (
     own_process_groups, register_child, release_process_group_once_empty, spawn_env, spawned_by_this_process)
@@ -528,20 +529,20 @@ def _resolve_real_profile_cdp(env: dict, force_local: bool, cache_key: str = "")
 def _shared_tab_cdp() -> str:
     """The API Server's CDP relay for the node that most recently shared a tab through the Hermes browser
     extension (node_client/browser_extension), or "" when no node shares one."""
-    from urllib.parse import quote
-
-    from tools.node_invoke import API_BASE, API_KEY, _api_request
+    # health: allow PLC0415 -- node_invoke is the node-routing client; only a shared-tab lookup needs it
+    from tools.node_invoke import API_BASE, _api_request, api_key
     nodes = [n for n in _api_request("/v1/nodes", timeout=2).get("nodes") or [] if n.get("browserTabs")]
     if not nodes:
         return ""
     node = max(nodes, key=lambda n: n.get("browserSharedAt") or 0)
     base = API_BASE.replace("http", "ws", 1)
-    return f"{base}/v1/nodes/{quote(node['nodeId'], safe='')}/browser/cdp?token={quote(API_KEY, safe='')}"
+    return f"{base}/v1/nodes/{quote(node['nodeId'], safe='')}/browser/cdp?token={quote(api_key(), safe='')}"
 
 
 def _resolve_shared_tab_cdp(env: dict) -> None:
     """Point the harness at shared tabs when a node shares any; the operator overrides (BU_CDP_* env,
     /browser connect, ``browser.cdp_url``) still win."""
+    # health: allow PLC0415 -- session_cdp stays lazy in this module, as in _resolve_real_profile_cdp
     from browser.session_cdp import get_cdp_override_raw
     if _has_cdp_env(env) or _quiet(get_cdp_override_raw, ""):
         return
