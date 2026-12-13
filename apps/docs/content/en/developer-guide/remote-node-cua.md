@@ -1,7 +1,7 @@
 # Remote Cua
 
-Use the standalone `node_client/hermes_node_client.py` entrypoint, not the older
-`scripts/hermes_node_client.py`. No full Hermes install is needed on the desktop.
+Use the standalone `node_client/hermes_node_client.py` entrypoint. No full Hermes
+install is needed on the desktop.
 
 On Windows, install the official cua-driver binary only after operator approval:
 https://cua.ai/docs/cua-driver . Launch its compatible daemon in the logged-in
