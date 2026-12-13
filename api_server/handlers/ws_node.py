@@ -13,6 +13,18 @@ from api_server.node_registry import NODE_REGISTRY, NodeSession
 logger = logging.getLogger(__name__)
 
 
+def _request_token_ok(request: web.Request, api_key: str) -> bool:
+    """Whether ?token= or the Bearer header carries *api_key*; no key configured allows all
+    (local development only)."""
+    if not api_key:
+        return True
+    query_token = request.query.get("token", "")
+    if query_token and hmac.compare_digest(query_token, api_key):
+        return True
+    auth_header = request.headers.get("Authorization", "")
+    return auth_header.startswith("Bearer ") and hmac.compare_digest(auth_header[7:].strip(), api_key)
+
+
 async def handle_ws_node(request: web.Request, api_key: str = "") -> web.WebSocketResponse:
     """
     GET /ws/node -- WebSocket endpoint for node_client registration.
@@ -33,24 +45,7 @@ async def handle_ws_node(request: web.Request, api_key: str = "") -> web.WebSock
 
     node_session = None
     node_id = None
-
-    # --- Auth check ---
-    auth_ok = False
-    if api_key:
-        # Check query param ?token=xxx
-        query_token = request.query.get("token", "")
-        if query_token and hmac.compare_digest(query_token, api_key):
-            auth_ok = True
-        else:
-            # Check Authorization header
-            auth_header = request.headers.get("Authorization", "")
-            if auth_header.startswith("Bearer "):
-                header_token = auth_header[7:].strip()
-                if hmac.compare_digest(header_token, api_key):
-                    auth_ok = True
-    else:
-        # No API key configured -- allow all (local development only)
-        auth_ok = True
+    auth_ok = _request_token_ok(request, api_key)
 
     try:
         async for msg in ws:

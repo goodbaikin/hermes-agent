@@ -1,6 +1,25 @@
 """Hermes node-client execution backend."""
 
+from typing import NamedTuple, Optional
+
+from agent import workspace_router
 from tools import node_lib
+
+# A lost response does not prove that remote execution stopped.
+LOST_RESPONSE_NOTE = ("The command may still be running; it was not automatically retried. "
+                      "Check the remote process before submitting it again.")
+PTY_UNSUPPORTED = "Remote node terminal does not support agent-managed PTY execution. Run the command in foreground."
+
+
+class NodeRoute(NamedTuple):
+    node_id: str
+    workdir: str
+
+
+def terminal_node_route() -> Optional[NodeRoute]:
+    """The node the active workspace routes ``terminal`` to, with its working directory."""
+    node_id = workspace_router.should_route_to_node("terminal")
+    return NodeRoute(node_id, workspace_router._get_workspace_workdir() or "") if node_id else None
 
 
 class NodeEnvironment:
@@ -23,11 +42,9 @@ class NodeEnvironment:
     ) -> dict:
         if cwd:
             self.cwd = cwd
-        from agent.workspace_router import _with_remote_terminal_env_prelude
-
         result = node_lib.node_exec(
             self.node_id,
-            _with_remote_terminal_env_prelude(self.node_id, command),
+            workspace_router._with_remote_terminal_env_prelude(self.node_id, command),
             timeout=timeout or self.timeout,
             cwd=self.cwd,
         )
@@ -42,12 +59,10 @@ class NodeEnvironment:
         }
 
     def start_background(self, session_id: str, command: str, *, cwd: str = "") -> dict:
-        from agent.workspace_router import _with_remote_terminal_env_prelude
-
         result = node_lib.node_background(
             self.node_id,
             "start",
-            cmd=_with_remote_terminal_env_prelude(self.node_id, command),
+            cmd=workspace_router._with_remote_terminal_env_prelude(self.node_id, command),
             cwd=cwd or self.cwd,
         )
         self._background_ids[session_id] = {

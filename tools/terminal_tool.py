@@ -178,6 +178,7 @@ def _check_all_guards(command: str, env_type: str,
 
 
 from terminal_backends.environment import EnvironmentConnectionError
+from terminal_backends.node import LOST_RESPONSE_NOTE, PTY_UNSUPPORTED, NodeEnvironment, terminal_node_route
 
 
 # Tool description for LLM
@@ -1380,16 +1381,8 @@ def _plan_execution(
     # over the global env-var config; ``resolve_task_overrides`` reads the raw task id first, then
     # the collapsed container id.
     overrides = resolve_task_overrides(task_id)
-    env_type = "local" if _host_local else task_env_type(config, overrides)
-    remote_node_id = None
-    remote_workdir = None
-    if not _host_local:
-        from agent.workspace_router import _get_workspace_workdir, should_route_to_node
-
-        remote_node_id = should_route_to_node("terminal")
-        if remote_node_id:
-            env_type = "node"
-            remote_workdir = _get_workspace_workdir()
+    node = None if _host_local else terminal_node_route()
+    env_type = "local" if _host_local else "node" if node else task_env_type(config, overrides)
 
     # Fail closed under a refusal scope: the routed profile's terminal
     # policy could not be resolved, so running with the launch process's
@@ -1400,10 +1393,8 @@ def _plan_execution(
 
         enforce_no_refusal()
 
-    effective_task_id = (
-        _qualify_task_key(f"{task_id or 'default'}:node:{remote_node_id}:{remote_workdir or ''}")
-        if remote_node_id else _resolve_container_task_id(task_id)
-    )
+    effective_task_id = (_qualify_task_key(f"{task_id or 'default'}:node:{node.node_id}:{node.workdir}")
+                         if node else _resolve_container_task_id(task_id))
     if _host_local:
         # Control-plane children run beside this interpreter, never inside
         # the configured Docker/SSH backend; keep their env cache separate.
@@ -1412,7 +1403,7 @@ def _plan_execution(
     image = _select_image(env_type, overrides, config)
 
     cwd = coerce_ssh_remote_cwd(
-        remote_workdir or overrides.get("cwd") or get_session_cwd(task_id) or config["cwd"], env_type)
+        (node and node.workdir) or overrides.get("cwd") or get_session_cwd(task_id) or config["cwd"], env_type)
     host_cwd = _resolve_task_host_cwd(config, task_id)
     # config["cwd"] was sanitized for container backends in _get_env_config
     # but an override / session record is raw: a host path would reach
@@ -1459,7 +1450,7 @@ def _plan_execution(
         config=config, env_type=env_type, effective_task_id=effective_task_id,
         image=image, cwd=cwd, host_cwd=host_cwd, effective_timeout=timeout or config.get("timeout", 180),
         backends=frozenset({env_type}) if _host_local else _task_backends(env_type, overrides),
-        node_id=remote_node_id,
+        node_id=node.node_id if node else None,
         promoted_from_foreground_timeout=promoted, auto_background_command=auto_bg,
     )
 
@@ -1496,8 +1487,7 @@ def _acquire_env(plan: _ExecPlan, task_id: Optional[str]) -> Any:
     """
     _start_cleanup_thread()
     env_type, eff = plan.env_type, plan.effective_task_id
-    # A raw-id cache entry may be a HOST environment created before node routing engaged.
-    fallback_task_id = None if plan.node_id else task_id
+    fallback_task_id = None if plan.node_id else task_id  # a raw-id entry may be a pre-routing HOST env
 
     with _env_lock:
         env: Any = _lookup_active_env(eff, fallback_task_id, plan.backends)
@@ -1516,10 +1506,7 @@ def _acquire_env(plan: _ExecPlan, task_id: Optional[str]) -> Any:
         logger.info("Creating new %s environment for task %s...", env_type, eff[:8])
         try:
             if plan.node_id:
-                from terminal_backends.node import NodeEnvironment
-
-                new_env = NodeEnvironment(
-                    node_id=plan.node_id, cwd=plan.cwd, timeout=plan.effective_timeout)
+                new_env = NodeEnvironment(node_id=plan.node_id, cwd=plan.cwd, timeout=plan.effective_timeout)
             else:
                 new_env = _create_configured_env(
                     plan.config, env_type, image=plan.image, cwd=plan.cwd,
@@ -1575,15 +1562,10 @@ def _run_foreground(
             # bounded_capture: model-facing output keeps a head/tail window
             # while streaming so a verbose command can't OOM the gateway;
             # internal env.execute() consumers stay unbounded.
-            execute_command = command
-            if plan.node_id:
-                from agent.workspace_router import _with_remote_terminal_env_prelude
-
-                execute_command = _with_remote_terminal_env_prelude(plan.node_id, command)
             # Only the session's inherited cwd may fall back (the result tells the model); a
             # ``workdir`` the model named is refused, or a typo would run ``rm -f ./*`` a level up.
             result = env.execute(
-                execute_command, timeout=effective_timeout, cwd=command_cwd, bounded_capture=True,
+                command, timeout=effective_timeout, cwd=command_cwd, bounded_capture=True,
                 allow_cwd_fallback=not workdir,
                 **_yield_kwargs(command, env_type=env_type, cwd=command_cwd, effective_task_id=eff,
                                 task_id=task_id, session_key=session_key),
@@ -1591,12 +1573,8 @@ def _run_foreground(
             break
         except Exception as e:
             if env_type == "node":
-                # A lost response does not prove that remote execution stopped.
                 return _error_json(_redact_terminal_error_text(
-                    f"Node command response failed: {type(e).__name__}: {e}. "
-                    "The command may still be running; it was not automatically retried. "
-                    "Check the remote process before submitting it again."
-                ))
+                    f"Node command response failed: {type(e).__name__}: {e}. {LOST_RESPONSE_NOTE}"))
             if "timeout" in str(e).lower():
                 return _error_json(f"Command timed out after {effective_timeout} seconds", exit_code=124)
             # Retry on transient errors
@@ -1657,12 +1635,11 @@ def _pre_exec_block(
     Order matters: gateway lifecycle first (protects the running gateway),
     then the dangerous-workdir check, then the self-repo guard (local only).
     """
-    if env_type != "node":
-        blocked = gateway_lifecycle_block(
-            command=command, env=env, env_type=env_type, cwd=cwd, workdir=workdir, session_key=session_key,
-        )
-        if blocked:
-            raise _Rejected(blocked)
+    blocked = env_type != "node" and gateway_lifecycle_block(
+        command=command, env=env, env_type=env_type, cwd=cwd, workdir=workdir, session_key=session_key,
+    )
+    if blocked:
+        raise _Rejected(blocked)
     if workdir:
         workdir_error = _validate_workdir(workdir)
         if workdir_error:
@@ -1751,10 +1728,7 @@ def terminal_tool(
             command, task_id=task_id, timeout=timeout, background=background, _host_local=_host_local,
         )
         if plan.node_id and pty:
-            raise _Rejected(_error_json(
-                "Remote node terminal does not support agent-managed PTY execution. Run the command in foreground.",
-                status="error",
-            ))
+            raise _Rejected(_error_json(PTY_UNSUPPORTED, status="error"))
         auto_bg = getattr(plan, "auto_background_command", None)
         if auto_bg is not None:
             # From here on this IS a background=true call for the stripped command: every guard
