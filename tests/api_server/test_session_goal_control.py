@@ -11,7 +11,7 @@ from aiohttp.test_utils import TestClient, TestServer
 
 from api_server.server import StandaloneAPIServer
 from gateway.config import PlatformConfig
-from hermes_cli import goals
+from hermes_cli.goals import manager as goals
 from api_server.session_store import ApiSessionDB as SessionDB
 
 _AUTH = {"Authorization": "Bearer test-secret"}

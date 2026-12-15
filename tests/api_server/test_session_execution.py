@@ -8,7 +8,7 @@ from aiohttp import web
 from aiohttp.test_utils import TestClient, TestServer
 
 from api_server.handlers import session_execution as execution
-from hermes_cli import goals
+from hermes_cli.goals import manager as goals
 from tests.api_server.test_session_goal_stream import runtime, read_event
 
 

@@ -11,12 +11,12 @@ from typing import Any, Optional
 
 from agent.lsp.remote_client import format_diagnostics
 from tools import node_lib
-from tools.file_operations import FileOperations
-from tools.file_operations_common import (
+from tools.builtin.files.operations import FileOperations
+from tools.builtin.files.models import (
     PatchResult, ReadResult, SearchMatch, SearchResult, WriteResult,
     _normalize_line_endings, _strip_bom,
 )
-from tools.file_operations_lint import LINTERS_INPROC, _FAIL_CLOSED_INPROC_EXTS
+from tools.builtin.files.lint import LINTERS_INPROC, _FAIL_CLOSED_INPROC_EXTS
 from tools.node_invoke import node_invoke
 
 
@@ -150,7 +150,7 @@ class NodeFileOperations(FileOperations):
         if current.error:
             return PatchResult(error=f"Failed to read file: {current.error}")
 
-        from tools.fuzzy_match import fuzzy_find_and_replace, format_no_match_hint
+        from tools.builtin.files.fuzzy import fuzzy_find_and_replace, format_no_match_hint
 
         new_content, match_count, _strategy, error = fuzzy_find_and_replace(
             current.content, old_string, new_string, replace_all

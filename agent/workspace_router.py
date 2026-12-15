@@ -117,7 +117,7 @@ def route_tool_call(tool_name: str, params: dict[str, Any], **_kwargs) -> Option
         if tool_name == "read_file":
             offset = params.get("offset", 1)
             limit = params.get("limit", 500)
-            from tools.file_operations import normalize_read_pagination
+            from tools.builtin.files.models import normalize_read_pagination
             offset, limit = normalize_read_pagination(offset, limit)
             text = node_lib.node_read(
                 node_id, params.get("path", ""),

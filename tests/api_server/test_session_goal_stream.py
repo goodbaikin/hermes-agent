@@ -13,7 +13,7 @@ from api_server.handlers import session_chat
 from api_server.handlers.session_goal_runner import stop_session_goal_run
 from api_server.server import StandaloneAPIServer
 from gateway.config import PlatformConfig
-from hermes_cli import goals
+from hermes_cli.goals import manager as goals
 from hermes_constants import get_hermes_home
 from api_server.session_store import ApiSessionDB as acquire
 

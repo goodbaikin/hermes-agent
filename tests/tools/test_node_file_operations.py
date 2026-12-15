@@ -1,7 +1,8 @@
 import json
 from pathlib import PureWindowsPath
 
-from tools import file_tools, node_file_operations
+from tools import node_file_operations
+from tools.builtin.files import tool as file_tools
 from tools.node_file_operations import NodeFileOperations
 
 
