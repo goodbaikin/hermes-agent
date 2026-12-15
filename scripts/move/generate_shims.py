@@ -67,6 +67,8 @@ COMPAT_ONLY: dict[str, str] = {
 # External-plugin adapter bridges that legitimately hand a compat object to outside plugins.
 COMPAT_ONLY_ALLOWED_SITES: frozenset[tuple[str, str]] = frozenset({
     ("agent/conversation_compression.py", "hermes_state"),
+    # Fork: the API server's session store still subclasses _SessionDB until it moves to persistence_assembly.
+    ("api_server/session_store.py", "hermes_state"),
 })
 CALLERS_EXEMPT = (
     "tests/",

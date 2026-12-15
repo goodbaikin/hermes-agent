@@ -1511,8 +1511,7 @@ def _acquire_env(plan: _ExecPlan, task_id: Optional[str]) -> Any:
             else:
                 new_env = _create_configured_env(
                     plan.config, env_type, image=plan.image, cwd=plan.cwd,
-                    timeout=plan.effective_timeout, task_id=eff, host_cwd=plan.host_cwd,
-                )
+                    timeout=plan.effective_timeout, task_id=eff, host_cwd=plan.host_cwd)
         except ImportError as e:
             raise _Rejected(_error_json(
                 _redact_terminal_error_text(f"Terminal tool disabled: environment creation failed ({e})"),

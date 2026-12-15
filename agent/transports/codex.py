@@ -657,6 +657,11 @@ def _gpt56_public_reasoning_options(model: str, params: dict[str, Any]) -> dict[
     }
 
 
+def _merge_gpt56_public_reasoning(kwargs: dict[str, Any], model: str, params: dict[str, Any], *, enabled: bool) -> None:
+    if enabled and isinstance(kwargs.get("reasoning"), dict):
+        kwargs["reasoning"].update(_gpt56_public_reasoning_options(model, params))
+
+
 def _reasoning_fields(
     model: str, params: dict[str, Any], *, effort: Any, enabled: bool, replay_encrypted_reasoning: bool,
     is_xai_responses: bool, profile_reasoning: bool, all_turns: bool = False,
@@ -892,8 +897,7 @@ class ResponsesApiTransport(ProviderTransport):
             is_xai_responses=is_xai_responses, profile_reasoning=endpoint.profile_reasoning,
             all_turns=self._last_sent_all_turns,
         ))
-        if reasoning_enabled and isinstance(kwargs.get("reasoning"), dict):
-            kwargs["reasoning"].update(_gpt56_public_reasoning_options(model, params))
+        _merge_gpt56_public_reasoning(kwargs, model, params, enabled=reasoning_enabled)
         # agent.text_verbosity -> top-level ``text.verbosity`` (#20203). Unset sends nothing;
         # xAI's /responses rejects unknown top-level fields, same as service_tier below.
         text_verbosity = params.get("text_verbosity")
