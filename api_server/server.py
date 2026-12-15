@@ -772,7 +772,7 @@ class StandaloneAPIServer:
             tool_progress_callback=tool_progress_callback,
             tool_start_callback=tool_start_callback,
             tool_complete_callback=tool_complete_callback,
-            session_db=db,
+            session_db=db.persistence if db is not None else None,
             fallback_model=fallback_model,
             reasoning_config=reasoning_config,
             service_tier=service_tier,

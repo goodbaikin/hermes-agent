@@ -44,9 +44,9 @@ async def test_rewind_fork_keeps_profile_and_working_directory(tmp_path):
     db = SessionDB(tmp_path / "state.db")
     db.create_session("source", "webui", profile_name="work-eng", cwd="/srv/work",
                       model_config={"model": "m", "provider": "x"})
-    db._store.sessions.update_tool_pin("source", ["terminal", "read_file"])
+    db.persistence.sessions.update_tool_pin("source", ["terminal", "read_file"])
     from persistence.conversation.sessions import TitleSource
-    db._store.sessions.set_auto_title("source", "Rewind bug", source=TitleSource.LLM)
+    db.persistence.sessions.set_auto_title("source", "Rewind bug", source=TitleSource.LLM)
     db.append_message("source", role="user", content="hi")
     answer_id = db.append_message("source", role="assistant", content="hello")
 
@@ -74,8 +74,8 @@ async def test_rewind_fork_keeps_profile_and_working_directory(tmp_path):
         assert fork["title"] == "Rewind bug #2"
         assert db.get_session_title_source(fork["id"]) == "llm"
         # Same model route and tools[] pin: the fork's first turn reuses the source's prompt-cache prefix.
-        assert db._store.sessions.get(fork["id"]).model_config["provider"] == "x"
-        assert db._store.sessions.get(fork["id"]).tool_pin == ["terminal", "read_file"]
+        assert db.persistence.sessions.get(fork["id"]).model_config["provider"] == "x"
+        assert db.persistence.sessions.get(fork["id"]).tool_pin == ["terminal", "read_file"]
     finally:
         db.close()
 

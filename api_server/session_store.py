@@ -1,51 +1,74 @@
 """Session store adapter for the standalone API server.
 
-The API server keeps the old ``SessionDB`` call shape on top of the storage interface's ``hermes_state``
-stand-in. This subclass adds what the stand-in does not carry: the workspace-routing ``profile`` column,
-the context-gauge ``current_prompt_tokens`` column, full model-config replacement and a few lookups.
-Both extra columns live only in this fork, so they are added on first open when a store lacks them.
+The API server keeps the old ``SessionDB`` call shape over one ``persistence_assembly`` handle: the dict, list and
+scalar shapes its handlers read, plus what the storage interface does not carry, namely the workspace-routing
+``profile`` column, the context-gauge ``current_prompt_tokens`` column, full model-config replacement and a few
+lookups. Both extra columns live only in this fork, so they are added on first open when a store lacks them.
 """
 
 from __future__ import annotations
 
 import logging
 import sqlite3
+from contextlib import ExitStack
 from pathlib import Path
 from typing import Any, Optional
 
-from hermes_state import _held, _SessionDB
+from persistence_assembly import open_persistence, open_persistence_reader, profile_scope, store_location
 
 logger = logging.getLogger(__name__)
 
 _EXTRA_COLUMNS = (("profile", "TEXT"), ("current_prompt_tokens", "INTEGER DEFAULT 0"))
 
 
-def attach_session_db(agent: Any, db: Any) -> None:
-    """Give an already-built agent ``db`` and the storage interface handle the agent writes through."""
-    from agent.agent_init_session import stand_in_interface
-    agent._session_db = db
+def attach_session_db(agent: Any, db: ApiSessionDB) -> None:
+    """Give an already-built agent ``db``'s storage interface handle as its store and the handle it writes through."""
+    agent._session_db = db.persistence
     if getattr(agent, "persistence", None) is None:
-        agent.persistence = stand_in_interface(db)
+        agent.persistence = db.persistence
 
 
-class ApiSessionDB(_SessionDB):
-    """``hermes_state.SessionDB`` plus the API server's fork-only session fields."""
+def _hit_dict(hit: Any, names: tuple[str, ...]) -> dict[str, Any]:
+    """One search hit as a result dict: ``id`` is the message id, ``context`` a list of role/content dicts."""
+    row: dict[str, Any] = {}
+    for name in names:
+        if name == "id":
+            row[name] = hit.message_id
+        elif name == "context":
+            row[name] = [{"role": item.role, "content": item.content} for item in hit.context]
+        else:
+            row[name] = getattr(hit, name)
+    return row
+
+
+class ApiSessionDB:
+    """One profile's store for the API server: ``open_persistence`` for the writable store of ``db_path``'s folder
+    (the active profile without one), ``open_persistence_reader`` with ``read_only``. ``close()`` releases it."""
 
     def __init__(self, db_path: Optional[Path] = None, read_only: bool = False) -> None:
-        super().__init__(db_path=db_path, read_only=read_only)
-        if not read_only:
+        self.read_only = read_only
+        self._stack = ExitStack()
+        if read_only:
+            self._target: Any = Path(db_path) if db_path is not None else profile_scope().profile_dir
+            self.persistence = self._stack.enter_context(open_persistence_reader(self._target))
+            self.persistence.ready()
+        else:
+            self._target = profile_scope() if db_path is None else profile_scope(home=Path(db_path).parent)
+            self.persistence = self._stack.enter_context(open_persistence(self._target, eager=True))
             self._ensure_extra_columns()
+
+    def close(self) -> None:
+        self._stack.close()
 
     @property
     def db_path(self) -> Path:
         if self.read_only:
             target = Path(self._target)
             return target if target.suffix == ".db" else target / "state.db"
-        from persistence_assembly import store_location
         return store_location(self._target) or self._target.profile_dir / "state.db"
 
     def _holder(self) -> Any:
-        return self._store._bound_store().holder()
+        return self.persistence._bound_store().holder()
 
     def _ensure_extra_columns(self) -> None:
         def _do(conn: sqlite3.Connection) -> None:
@@ -94,23 +117,53 @@ class ApiSessionDB(_SessionDB):
         return rows
 
     # -- sessions --------------------------------------------------------------------------
-    @_held
     def get_session(self, session_id: str) -> Optional[dict[str, Any]]:
-        row = super().get_session(session_id)
-        return None if row is None else self._with_extras([row])[0]
+        record = self.persistence.sessions.get(session_id)
+        return None if record is None else self._with_extras([record.as_session_row()])[0]
 
-    @_held
-    def list_sessions_rich(self, *args: Any, **kwargs: Any) -> list[dict[str, Any]]:
-        return self._with_extras(super().list_sessions_rich(*args, **kwargs))
+    def list_sessions_rich(self, source: Optional[str] = None, limit: int = 20, offset: int = 0) -> list[dict[str, Any]]:
+        from persistence.conversation.sessions import SessionQuery, SessionWindow
+        entries = self.persistence.sessions.list_sessions(
+            SessionQuery(sources=(source,) if source else None), SessionWindow(limit=limit, offset=max(offset, 0)))
+        return self._with_extras([entry.as_list_row() for entry in entries])
 
-    @_held
+    def session_count(self, source: Optional[str] = None) -> int:
+        from persistence.conversation.sessions import SessionCountQuery
+        return self.persistence.sessions.count_sessions(SessionCountQuery(sources=(source,) if source else None))
+
     def create_session(self, session_id: str, source: str, profile: Optional[str] = None, **kwargs: Any) -> str:
-        created = super().create_session(session_id, source, **kwargs)
+        from persistence.conversation.sessions import NewSession
+        from persistence.core.identity import SessionId
+        created = self.persistence.sessions.create(
+            NewSession(session_id=SessionId(session_id), source=source, **kwargs))
         if profile:
             # Keep-existing like the other routing columns: a later writer cannot move a session.
             self._holder()._write_sql(
                 "UPDATE sessions SET profile = COALESCE(profile, ?) WHERE id = ?", (profile, created))
         return created
+
+    def end_session(self, session_id: str, end_reason: str) -> None:
+        self.persistence.sessions.end(session_id, end_reason)
+
+    def delete_session(self, session_id: str) -> bool:
+        from gateway.session_ingress_media import native_inputs_root
+        from session_retention import after_sessions_removed
+        removed = self.persistence.sessions.delete(session_id, media_root=str(native_inputs_root()))
+        after_sessions_removed(self.persistence, self.persistence.scope.profile_dir, removed, reason="delete",
+                               primary=session_id)
+        return bool(removed)
+
+    def set_session_title(self, session_id: str, title: str) -> bool:
+        return self.persistence.sessions.set_title(session_id, title)
+
+    def resolve_session_id(self, session_id_or_prefix: str) -> Optional[str]:
+        return self.persistence.sessions.resolve_id(session_id_or_prefix)
+
+    def get_next_title_in_lineage(self, base_title: str) -> str:
+        return self.persistence.sessions.next_title_in_lineage(base_title)
+
+    def get_meta(self, key: str) -> Optional[str]:
+        return self.persistence.state_meta.get(key)
 
     def ensure_session(self, session_id: str, source: str = "web", **kwargs: Any) -> str:
         if self.get_session(session_id) is not None:
@@ -120,21 +173,18 @@ class ApiSessionDB(_SessionDB):
     def _update_row(self, sql: str, params: tuple[Any, ...]) -> bool:
         return (self._holder()._execute_write(lambda conn: conn.execute(sql, params).rowcount) or 0) > 0
 
-    @_held
     def set_session_profile(self, session_id: str, profile: Optional[str]) -> bool:
         return self._update_row("UPDATE sessions SET profile = ? WHERE id = ?", (profile, session_id))
 
-    @_held
     def update_current_prompt_tokens(self, session_id: str, prompt_tokens: int) -> bool:
         return self._update_row(
             "UPDATE sessions SET current_prompt_tokens = ? WHERE id = ?", (prompt_tokens, session_id))
 
-    @_held
     def update_session_model(self, session_id: str, model: Optional[str], *model_config: Optional[dict[str, Any]],
                              provider: Optional[str] = None) -> bool:
         """Set the model. A positional ``model_config`` (``None`` clears it) replaces the model and the whole
         stored config and drops the prompt snapshot, as the API server's session PATCH expects."""
-        sessions = self._store.sessions
+        sessions = self.persistence.sessions
         if sessions.get(session_id) is None:
             return False
         if not model_config:
@@ -149,38 +199,32 @@ class ApiSessionDB(_SessionDB):
         sessions.update_system_prompt(session_id, None)
         return True
 
-    @_held
     def update_system_prompt(self, session_id: str, system_prompt: Optional[str]) -> None:
-        self._store.sessions.update_system_prompt(session_id, system_prompt)
+        self.persistence.sessions.update_system_prompt(session_id, system_prompt)
 
-    @_held
     def get_session_title_source(self, session_id: str) -> Optional[str]:
-        source = self._store.sessions.get_title_source(session_id)
+        source = self.persistence.sessions.get_title_source(session_id)
         return None if source is None else source.value
 
-    @_held
     def set_session_title_source(self, session_id: str, source: str) -> bool:
         from persistence.conversation.sessions import TitleSource
-        return self._store.sessions.set_title_source(session_id, TitleSource(source))
+        return self.persistence.sessions.set_title_source(session_id, TitleSource(source))
 
-    @_held
     def get_compression_tip(self, session_id: str) -> str:
-        return self._store.lineage.tip(session_id)
+        return self.persistence.lineage.tip(session_id)
 
-    @_held
     def copy_tool_pin(self, source_id: str, target_id: str) -> None:
         """Pin ``target_id`` to the source's tools[] so its first turn keeps the source's prompt-cache prefix."""
-        record = self._store.sessions.get(source_id)
+        record = self.persistence.sessions.get(source_id)
         if record is not None and record.tool_pin is not None:
-            self._store.sessions.update_tool_pin(target_id, record.tool_pin)
+            self.persistence.sessions.update_tool_pin(target_id, record.tool_pin)
 
-    @_held
     def rewind_after(self, session_id: str, message_id: int) -> int:
         """Deactivate every turn after active row ``message_id`` in place (the ``/undo`` storage verb, so a live
         turn lease or compression refuses); returns the rows rewound. ``LookupError``: not an active row."""
         from persistence.conversation.messages import ConversationRequest
         from session_rules.turns import user_indices
-        messages = self._store.messages
+        messages = self.persistence.messages
         if message_id not in messages.active_message_ids(session_id):
             raise LookupError(message_id)
         conversation = [m.as_openai_message() for m in messages.read_conversation(
@@ -189,11 +233,9 @@ class ApiSessionDB(_SessionDB):
         ordinal = sum(1 for i in turns if (conversation[i].get("_row_id") or 0) <= message_id)
         return messages.rewind_user_turn(session_id, ordinal).rewound_count if ordinal < len(turns) else 0
 
-    @_held
     def get_session_title(self, session_id: str) -> Optional[str]:
-        return self._store.sessions.get_title(session_id)
+        return self.persistence.sessions.get_title(session_id)
 
-    @_held
     def _session_lineage_root_to_tip(self, session_id: str) -> list[str]:
         """Every ``parent_session_id`` ancestor (not only compression parents), root first."""
         chain: list[str] = []
@@ -205,33 +247,50 @@ class ApiSessionDB(_SessionDB):
         return list(reversed(chain)) or [session_id]
 
     # -- messages --------------------------------------------------------------------------
-    @_held
+    def append_message(self, session_id: str, role: str, content: Any = None, **fields: Any) -> int:
+        """``fields`` are live message keys (``tool_name``, ``tool_calls``, ``reasoning``...)."""
+        from persistence.conversation.messages import NewMessage
+        return self.persistence.messages.append(
+            session_id, NewMessage.from_live({"role": role, "content": content, **fields}))
+
+    def get_messages_as_conversation(self, session_id: str, include_ancestors: bool = False) -> list[dict[str, Any]]:
+        from persistence.conversation.messages import ConversationRequest
+        return [message.as_openai_message() for message in self.persistence.messages.read_conversation(
+            session_id, ConversationRequest(include_lineage=include_ancestors))]
+
+    def search_messages(self, query: str, limit: int = 20, offset: int = 0) -> list[dict[str, Any]]:
+        from persistence.conversation.search import SEARCH_RESULT_FIELDS
+        hits = self.persistence.search.search_messages(query, limit=limit, offset=offset)
+        return [_hit_dict(hit, SEARCH_RESULT_FIELDS) for hit in hits]
+
     def search_session_messages(self, query: str, session_ids: list[str], limit: int = 50,
                                 offset: int = 0) -> list[dict[str, Any]]:
         """Newest-first user/assistant hits inside ``session_ids`` (one chat's compression lineage)."""
-        from hermes_state import _hit_dict
         from persistence.conversation.search import SearchSort
 
         fields = ("id", "session_id", "role", "snippet", "timestamp")
-        hits = self._store.search.search_messages(
+        hits = self.persistence.search.search_messages(
             query, role_filter=["user", "assistant"], session_ids=session_ids, limit=limit, offset=offset,
             sort=SearchSort.NEWEST, fields=fields)
         return [_hit_dict(hit, fields) for hit in hits]
 
-    @_held
     def message_count(self, session_id: str) -> int:
-        return self._store.messages.display_count(session_id)
+        return self.persistence.messages.display_count(session_id)
 
-    @_held
     def get_messages(self, session_id: str, include_inactive: bool = False, include_compacted: bool = False,
                      limit: Optional[int] = None, offset: int = 0, latest: bool = False,
                      after_id: Optional[int] = None, include_ancestors: bool = False,
                      order: str = "asc") -> list[dict[str, Any]]:
         """``order="desc"`` returns the newest page first."""
+        from persistence.conversation.messages import TranscriptRead, TranscriptView
+        from persistence.core.identity import MessageId
         descending = order == "desc"
-        rows = super().get_messages(
-            session_id, include_inactive=include_inactive, include_compacted=include_compacted, limit=limit,
-            offset=offset, latest=latest or descending, after_id=after_id, include_ancestors=include_ancestors)
+        view = (TranscriptView.ALL if include_inactive
+                else TranscriptView.DISPLAY if include_compacted else TranscriptView.ACTIVE)
+        request = TranscriptRead(view=view, limit=limit, offset=offset, latest=latest or descending,
+                                 after_id=None if after_id is None else MessageId(after_id),
+                                 include_lineage=include_ancestors)
+        rows = [row.as_wire_row() for row in self.persistence.messages.read_transcript(session_id, request)]
         if descending:
             rows.reverse()
         return rows

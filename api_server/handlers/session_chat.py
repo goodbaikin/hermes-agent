@@ -669,7 +669,7 @@ async def handle_session_chat_stream(
                         session_db=db,
                         session_id=actual_session_id,
                         user_message=user_msg,
-                        persistence=getattr(db, "_store", None),
+                        persistence=db.persistence,
                     )
                 except Exception:
                     logger.debug("Auto-title failed for session %s", actual_session_id, exc_info=True)

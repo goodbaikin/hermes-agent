@@ -60,7 +60,7 @@ def goal_control_runtime(tmp_path, monkeypatch):
 
     goals._DB_CACHE.clear()
     profile_db = SessionDB(profile_home / "state.db")
-    goals._DB_CACHE[str(profile_home)] = profile_db._store
+    goals._DB_CACHE[str(profile_home)] = profile_db.persistence
 
     adapter = StandaloneAPIServer(
         PlatformConfig(enabled=True, extra={"key": "test-secret"})

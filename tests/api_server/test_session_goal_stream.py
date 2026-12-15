@@ -26,7 +26,7 @@ def runtime(tmp_path, monkeypatch):
     # GoalManager's cache accepts only registry-owned, live DB handles.
     db = acquire(tmp_path / "state.db")
     db.ensure_session("root", source="web")
-    monkeypatch.setitem(goals._DB_CACHE, str(get_hermes_home()), db._store)
+    monkeypatch.setitem(goals._DB_CACHE, str(get_hermes_home()), db.persistence)
     monkeypatch.setattr("agent.title_generator.auto_title_session", lambda **kw: None)
     server = StandaloneAPIServer(PlatformConfig(enabled=True, extra={}))
     server._session_db = db
