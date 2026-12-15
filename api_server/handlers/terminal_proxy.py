@@ -20,16 +20,14 @@ def _get_profile_config_sync(profile_name: str) -> Optional[dict[str, Any]]:
     if not profile_name or profile_name == 'default':
         return None
     try:
+        from hermes_cli.config_store import ConfigLayer, ConfigStore
         from hermes_cli.profiles import get_profile_dir
-        import hermes_yaml as yaml
 
         profile_dir = get_profile_dir(profile_name)
-        config_path = profile_dir / "config.yaml"
-        if not config_path.exists():
+        if not (profile_dir / "config.yaml").exists():
             return None
 
-        with open(config_path, "r", encoding="utf-8") as f:
-            config = yaml.safe_load(f) or {}
+        config = ConfigStore.for_home(profile_dir).read(ConfigLayer.EFFECTIVE, readonly=True)
 
         active_workspace = config.get("active_workspace") or config.get("workspace")
         workspaces = config.get("workspaces", {})
