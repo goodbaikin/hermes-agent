@@ -1,3 +1,4 @@
 # Files outside persistence/ allowed to keep raw state.db access: path<TAB>reason.
 # A new line needs a persistence-owner review (see Making storage changes in the session storage guide).
 hermes_cli/backup_sqlite.py	integrity check of the emergency snapshot copy; stdlib-only so Desktop runs it without app imports
+api_server/session_store.py	fork API server adds its own sessions columns (profile, current_prompt_tokens) until they join the persistence contract
