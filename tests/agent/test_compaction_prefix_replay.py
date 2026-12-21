@@ -66,8 +66,8 @@ def test_real_wire_prefix_and_retained_anchors(replay):
     agent, c, messages, captured, calls, _state, _config = replay
     original = copy.deepcopy(messages)
     main = assemble_api_request(agent, messages=messages, current_turn_user_idx=-1, _ext_prefetch_cache=None,
-                               _plugin_user_context=None, moa_config=None, active_system_prompt=agent._cached_system_prompt,
-                               original_user_message=None, pending_moa_prepared_request=None, request_logger=None)
+                               _plugin_user_context=None, active_system_prompt=agent._cached_system_prompt,
+                               pending_moa_prepared_request=None, request_logger=None)
     agent.client.chat.completions.create(**agent._build_api_kwargs(main.api_messages, tools_for_api=main.tools_for_api))
     summary = _run_summary_dispatch(agent, messages, lambda msgs: c._generate_summary(msgs), {},
                                    commit_fence=None, attempt_generation=0, hard_cancel_event=None)
@@ -89,8 +89,8 @@ def test_full_compress_keeps_head_tail_and_summary_anchors(replay):
     original = copy.deepcopy(messages)
     c.protect_first_n, c.protect_last_n, c.tail_token_budget = 4, 2, 300
     main = assemble_api_request(agent, messages=messages, current_turn_user_idx=-1, _ext_prefetch_cache=None,
-                               _plugin_user_context=None, moa_config=None, active_system_prompt=agent._cached_system_prompt,
-                               original_user_message=None, pending_moa_prepared_request=None, request_logger=None)
+                               _plugin_user_context=None, active_system_prompt=agent._cached_system_prompt,
+                               pending_moa_prepared_request=None, request_logger=None)
     agent.client.chat.completions.create(**agent._build_api_kwargs(main.api_messages, tools_for_api=main.tools_for_api))
     result = _run_summary_dispatch(agent, messages, lambda msgs: c.compress(msgs, force=True), {},
                                   commit_fence=None, attempt_generation=0, hard_cancel_event=None)

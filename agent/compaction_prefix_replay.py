@@ -103,8 +103,8 @@ def prefix_summary_response(compressor, turns, instruction):
     request_agent._transport_cache = {agent.api_mode: copy.copy(agent._get_transport())}
     assembled = assemble_api_request(
         request_agent, messages=prefix, current_turn_user_idx=-1, _ext_prefetch_cache=None,
-        _plugin_user_context=None, moa_config=None, active_system_prompt=agent._cached_system_prompt,
-        original_user_message=None, pending_moa_prepared_request=None, request_logger=logger,
+        _plugin_user_context=None, active_system_prompt=agent._cached_system_prompt,
+        pending_moa_prepared_request=None, request_logger=logger,
     )
     kwargs = request_agent._build_api_kwargs(assembled.api_messages, tools_for_api=assembled.tools_for_api)
     kwargs["messages"].append({"role": "user", "content": instruction})

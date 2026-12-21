@@ -82,7 +82,7 @@ async def test_real_turn_persistence_and_local_http_inspector(tmp_path, monkeypa
     # The real request builder strips durable metadata before provider transport.
     from agent.turn_context import build_api_messages
     wire, _ = build_api_messages(agent, replay, current_turn_user_idx=-1,
-                                 ext_prefetch_cache=None, plugin_user_context=None, moa_config=None,
+                                 ext_prefetch_cache=None, plugin_user_context=None,
                                  active_system_prompt=agent._cached_system_prompt)
     assert all("display_metadata" not in row for row in wire)
     with_meta = {"role": "assistant", "content": "same", "display_metadata": rows[-1]["display_metadata"]}

@@ -1710,7 +1710,7 @@ def terminal_tool(
         plan = _plan_execution(
             command, task_id=task_id, timeout=timeout, background=background, _host_local=_host_local,
         )
-        if plan.node_id and pty:
+        if getattr(plan, "node_id", None) and pty:
             raise _Rejected(_error_json(PTY_UNSUPPORTED, status="error"))
         auto_bg = getattr(plan, "auto_background_command", None)
         if auto_bg is not None:
