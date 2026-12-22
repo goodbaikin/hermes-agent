@@ -184,3 +184,28 @@ async def test_model_capabilities_are_native_and_not_cached_per_route(backend, m
                 else:
                     assert "reasoning_efforts" not in entry
             assert all("supports_fast_mode" not in m for m in config._models_cache[provider]["models"])
+
+
+@pytest.mark.asyncio
+async def test_named_custom_providers_are_listed_with_their_configured_models(backend, monkeypatch):
+    from api_server.handlers import config
+
+    _, _, app = backend
+    monkeypatch.setattr(config, "load_config", lambda: {
+        "model": {"provider": "openrouter"},
+        "custom_providers": [{
+            "name": "strata", "base_url": "http://strata.invalid/v1",
+            "models": {"local-model": {"context_length": 131072}},
+        }],
+    })
+    monkeypatch.setattr(config, "curated_models_for_provider", lambda _: [])
+    monkeypatch.setattr(config, "list_available_providers", list)
+    monkeypatch.setattr(config, "_models_cache", {})
+    monkeypatch.setattr(config, "_models_cache_at", {})
+    monkeypatch.setattr(config, "_providers_cache", None)
+    async with TestClient(TestServer(app)) as client:
+        for provider, models in [("openrouter", []), ("custom:strata", [("local-model", 131072)])]:
+            response = await client.get("/api/available-models", params={"provider": provider})
+            data = await response.json()
+            assert [p["id"] for p in data["providers"]] == ["custom:strata"]
+            assert [(m["id"], m["context_window"]) for m in data["models"]] == models

@@ -306,6 +306,30 @@ def _get_model_context_window(model_id: str, provider: str = "") -> int:
     return 128000
 
 
+def _with_custom_providers(data: dict[str, Any], provider: str, config: dict[str, Any]) -> dict[str, Any]:
+    """Add named ``custom_providers`` entries, which the built-in provider list omits.
+
+    Models come from config, not a live probe: a local server may be stopped.
+    """
+    from hermes_cli.providers import custom_provider_slug
+
+    entries = {
+        custom_provider_slug(entry["name"]): entry
+        for entry in config.get("custom_providers") or []
+        if isinstance(entry, dict) and entry.get("name")
+    }
+    data = {**data, "providers": data["providers"] + [
+        {"id": slug, "label": entry["name"], "aliases": [], "authenticated": True}
+        for slug, entry in entries.items()
+    ]}
+    if provider in entries:
+        data["models"] = [
+            {"id": model_id, "description": "", "context_window": (options or {}).get("context_length") or 128000}
+            for model_id, options in (entries[provider].get("models") or {}).items()
+        ]
+    return data
+
+
 async def handle_available_models(request: web.Request, *, check_auth, current_model_settings=None) -> web.Response:
     """GET /api/available-models -- list provider models and available providers."""
     auth_err = check_auth(request)
@@ -317,7 +341,7 @@ async def handle_available_models(request: web.Request, *, check_auth, current_m
     else:
         current = _current_model_settings(config)
     provider = (request.query.get("provider") or current["provider"] or "openrouter").strip()
-    data = await _get_cached_models(provider)
+    data = _with_custom_providers(await _get_cached_models(provider), provider, config)
     from agent.reasoning_effort import codex_supported_efforts
     from hermes_cli.models import resolve_fast_mode_overrides
 
