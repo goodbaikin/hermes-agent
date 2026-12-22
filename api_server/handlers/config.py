@@ -309,9 +309,12 @@ def _get_model_context_window(model_id: str, provider: str = "") -> int:
 def _with_custom_providers(data: dict[str, Any], provider: str, config: dict[str, Any]) -> dict[str, Any]:
     """Add named ``custom_providers`` entries, which the built-in provider list omits.
 
-    Models come from config, not a live probe: a local server may be stopped.
+    Models come from config, not a live probe: a local server may be stopped. Their context
+    window resolves as it does for a turn, so an unset one follows the server.
     """
+    from agent.model_metadata import get_model_context_length
     from hermes_cli.providers import custom_provider_slug
+    from hermes_cli.runtime_provider import resolve_runtime_provider
 
     entries = {
         custom_provider_slug(entry["name"]): entry
@@ -323,9 +326,13 @@ def _with_custom_providers(data: dict[str, Any], provider: str, config: dict[str
         for slug, entry in entries.items()
     ]}
     if provider in entries:
+        runtime = resolve_runtime_provider(requested=provider)
         data["models"] = [
-            {"id": model_id, "description": "", "context_window": (options or {}).get("context_length") or 128000}
-            for model_id, options in (entries[provider].get("models") or {}).items()
+            {"id": model_id, "description": "", "context_window": get_model_context_length(
+                model_id, base_url=runtime["base_url"], api_key=runtime["api_key"],
+                provider=runtime["provider"], custom_providers=config["custom_providers"],
+            )}
+            for model_id in entries[provider].get("models") or {}
         ]
     return data
 
@@ -341,7 +348,8 @@ async def handle_available_models(request: web.Request, *, check_auth, current_m
     else:
         current = _current_model_settings(config)
     provider = (request.query.get("provider") or current["provider"] or "openrouter").strip()
-    data = _with_custom_providers(await _get_cached_models(provider), provider, config)
+    # Off the event loop: the context probe waits on the server when it is unreachable.
+    data = await asyncio.to_thread(_with_custom_providers, await _get_cached_models(provider), provider, config)
     from agent.reasoning_effort import codex_supported_efforts
     from hermes_cli.models import resolve_fast_mode_overrides
 

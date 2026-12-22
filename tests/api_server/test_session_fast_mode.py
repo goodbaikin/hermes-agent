@@ -188,23 +188,29 @@ async def test_model_capabilities_are_native_and_not_cached_per_route(backend, m
 
 @pytest.mark.asyncio
 async def test_named_custom_providers_are_listed_with_their_configured_models(backend, monkeypatch):
+    from agent import model_metadata
     from api_server.handlers import config
+    from hermes_cli import runtime_provider
 
     _, _, app = backend
     monkeypatch.setattr(config, "load_config", lambda: {
         "model": {"provider": "openrouter"},
         "custom_providers": [{
             "name": "strata", "base_url": "http://strata.invalid/v1",
-            "models": {"local-model": {"context_length": 131072}},
+            "models": {"pinned": {"context_length": 131072}, "live": {}},
         }],
     })
+    monkeypatch.setattr(runtime_provider, "resolve_runtime_provider", lambda **_: {
+        "provider": "custom", "base_url": "http://strata.invalid/v1", "api_key": "k",
+    })
+    monkeypatch.setattr(model_metadata, "fetch_endpoint_model_metadata", lambda *a, **kw: {"live": {"context_length": 524288}})
     monkeypatch.setattr(config, "curated_models_for_provider", lambda _: [])
     monkeypatch.setattr(config, "list_available_providers", list)
     monkeypatch.setattr(config, "_models_cache", {})
     monkeypatch.setattr(config, "_models_cache_at", {})
     monkeypatch.setattr(config, "_providers_cache", None)
     async with TestClient(TestServer(app)) as client:
-        for provider, models in [("openrouter", []), ("custom:strata", [("local-model", 131072)])]:
+        for provider, models in [("openrouter", []), ("custom:strata", [("pinned", 131072), ("live", 524288)])]:
             response = await client.get("/api/available-models", params={"provider": provider})
             data = await response.json()
             assert [p["id"] for p in data["providers"]] == ["custom:strata"]
