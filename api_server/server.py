@@ -772,7 +772,9 @@ class StandaloneAPIServer:
             tool_progress_callback=tool_progress_callback,
             tool_start_callback=tool_start_callback,
             tool_complete_callback=tool_complete_callback,
+            # Also as the interface: the compressor binds it at construction and refuses to compact without it.
             session_db=db.persistence if db is not None else None,
+            persistence=db.persistence if db is not None else None,
             fallback_model=fallback_model,
             reasoning_config=reasoning_config,
             service_tier=service_tier,
