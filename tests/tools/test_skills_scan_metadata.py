@@ -51,7 +51,7 @@ def test_catalog_category_roots_are_bounded_and_refresh_between_profiles(tmp_pat
 
 
 @pytest.mark.parametrize("mode, expected", [
-    ("overlapping", "category"), ("external-unavailable", "category"), ("empty", None),
+    ("overlapping", "category/nested"), ("external-unavailable", "category/nested"), ("empty", None),
 ])
 def test_category_root_snapshot_preserves_precedence_and_empty_roots(tmp_path, monkeypatch, mode, expected):
     local = tmp_path / "skills"

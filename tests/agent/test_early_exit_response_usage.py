@@ -2,6 +2,7 @@
 the session counters and state.db, while only a response whose output the transcript keeps may
 become the context anchor."""
 
+import os
 import sqlite3
 from contextlib import closing
 from unittest.mock import patch
@@ -186,6 +187,7 @@ def test_usage_less_voice_turn_is_booked_on_the_voice_route_without_renaming_the
         f"auxiliary:\n  voice_chat:\n    provider: custom\n    base_url: {voice}\n    model: voice-model\n"
         f"    api_key: sk-fake-voice\ncustom_providers:\n  - name: voice\n    base_url: {voice}\n"
         "    models:\n      voice-model:\n        context_length: 128000\n"))))
+    agent._hermes_home = os.environ["HERMES_HOME"]  # a turn runs under the home its agent was built with
     agent._voice_turn_pending = True
     go([step])
     assert ledger()[0] == 1
@@ -221,6 +223,7 @@ def test_lazy_session_row_during_voice_turn_keeps_session_model(run, tmp_path, m
 
     monkeypatch.setattr(sessions_writer, "create", flaky_create)
     agent._cached_system_prompt = "You are helpful.\nModel: test/model\nProvider: openrouter"
+    agent._hermes_home = os.environ["HERMES_HOME"]  # a turn runs under the home its agent was built with
     agent._voice_turn_pending = True
     go([step])
     assert pre_voice_failures >= 1
