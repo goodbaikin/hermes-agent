@@ -249,7 +249,9 @@ def _route_execute_code(node_id: str, params: dict[str, Any]) -> str:
     is_windows = node_id.startswith("dev-win") or node_id.startswith("win-")
     if is_windows:
         temp_name = f"C:/Users/goodb/workspace/.hermes_tmp_{uuid.uuid4().hex[:8]}.py"
-        py_cmd = f"python -X utf8 {temp_name}"
+        # `python` can resolve to the Microsoft Store stub; `py` is the real launcher.
+        # PowerShell reports any native failure as 1 unless the code is passed on.
+        py_cmd = f"py -X utf8 {temp_name}; exit $LASTEXITCODE"
         rm_cmd = f"Remove-Item -Path '{temp_name}' -Force -ErrorAction SilentlyContinue"
     else:
         # no-tmp: ok — a path on the remote Linux node, which has no Hermes scratch dir
@@ -280,6 +282,7 @@ def _route_execute_code(node_id: str, params: dict[str, Any]) -> str:
         payload = result.get("payload", {})
         return json.dumps({
             "output": payload.get("output", ""),
+            "stderr": payload.get("stderr", ""),
             "exit_code": payload.get("exit_code", 0),
         }, ensure_ascii=False)
 

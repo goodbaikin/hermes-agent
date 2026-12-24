@@ -30,7 +30,7 @@ def test_remote_execute_code_injects_explicit_env_passthrough(monkeypatch):
         {"code": "import os\nprint(os.environ.get('BACKLOG_API_KEY'))", "timeout": 12},
     ))
 
-    assert result == {"output": "ok", "exit_code": 0}
+    assert result == {"output": "ok", "stderr": "", "exit_code": 0}
     assert writes
     _node_id, _path, content = writes[0]
     assert "explicit allowlist only" in content
@@ -41,6 +41,19 @@ def test_remote_execute_code_injects_explicit_env_passthrough(monkeypatch):
     assert execs[0][0] == "dev-win01"
     assert execs[0][2] == 12
     assert execs[0][3] == "C:/Users/goodb/workspace/COCONV.Deploy/"
+
+
+def test_remote_execute_code_returns_stderr_of_failed_script(monkeypatch):
+    from agent import workspace_router
+    from tools import node_lib
+
+    failure = {"output": "before\n", "stderr": "ValueError: boom\n", "exit_code": 3}
+    monkeypatch.setattr(workspace_router, "_get_remote_passthrough_env", dict)
+    monkeypatch.setattr(workspace_router, "_get_workspace_workdir", lambda: None)
+    monkeypatch.setattr(node_lib, "node_write", lambda *a: None)
+    monkeypatch.setattr(node_lib, "node_exec", lambda *a, **kw: {"payload": failure})
+
+    assert json.loads(workspace_router._route_execute_code("dev-win01", {"code": "x"})) == failure
 
 
 def test_remote_terminal_injects_explicit_env_passthrough(monkeypatch):
