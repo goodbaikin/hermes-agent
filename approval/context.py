@@ -546,3 +546,14 @@ def _get_approval_transport_config() -> tuple[str, str | None]:
         # prompt on a built-in surface the operator may not be watching.
         return "config-error", None
     return selected or "builtin", "builtin" if fallback == "builtin" else None
+
+
+def _shared_chat_withholds_always() -> bool:
+    """Whether ``approvals.shared_chat_always: false`` withholds Always from an approval raised now:
+    only when it is request-scoped (``gateway.approval_actor.is_request_scoped``), read from the same
+    authority and ``approvers_only`` pin the pending entry records. The default (true) keeps Always."""
+    from gateway.approval_actor import is_request_scoped  # health: allow PLC0415 -- the approval layer never imports gateway at load (see may_answer in gate.py)
+
+    if _get_approval_config().get("shared_chat_always", True) is not False:
+        return False
+    return is_request_scoped(exec_prompt_authority())

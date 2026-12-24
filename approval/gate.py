@@ -614,17 +614,6 @@ def load_permanent(patterns: set):
         governing.update(patterns)
 
 
-def _shared_chat_withholds_always() -> bool:
-    """Whether ``approvals.shared_chat_always: false`` withholds Always from an approval raised now:
-    only when it is request-scoped (``gateway.approval_actor.is_request_scoped``), read from the same
-    authority and ``approvers_only`` pin the pending entry records. The default (true) keeps Always."""
-    from gateway.approval_actor import is_request_scoped  # health: allow PLC0415 -- the approval layer never imports gateway at load (see may_answer above)
-
-    if approval_context._get_approval_config().get("shared_chat_always", True) is not False:
-        return False
-    return is_request_scoped(approval_context.exec_prompt_authority())
-
-
 def _persist_choice(session_key: str, choice: str, keys: list[str]) -> None:
     """Persist a human ``session``/``always`` choice for each pattern key. ``once`` persists nothing.
 
@@ -1416,7 +1405,7 @@ def _ask_human(spec: _GateSpec, *, command: str, description: str,
     one_shot = once_only or smart_denied or manual_only or _SCAN_INCOMPLETE_DESCRIPTION in pattern_keys
     # Opt-in (approvals.shared_chat_always: false): a shared chat with request-scoped approvers grants
     # at most this chat's session, so no Always rule lets every later member's identical command through.
-    allow_permanent = not one_shot and not ((is_gateway or is_ask) and _shared_chat_withholds_always())
+    allow_permanent = not one_shot and not ((is_gateway or is_ask) and approval_context._shared_chat_withholds_always())
     # Only a prompt smart review actually escalated says so. A plugin or file-write approval in Smart mode
     # never ran the review and is not in Manual mode either: no policy line rather than a false one.
     # A job card (kind != command) asks whatever approvals.mode says, so no mode line fits it either.

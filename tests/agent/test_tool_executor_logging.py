@@ -1,6 +1,6 @@
 import json
 
-from agent.tool_executor import _should_log_tool_failure_warning
+from agent.tool_dispatch_helpers import _should_log_tool_failure_warning
 
 
 def test_skill_manage_read_before_write_refusal_is_not_warning_noise():

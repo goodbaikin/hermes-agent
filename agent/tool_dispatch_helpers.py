@@ -120,6 +120,17 @@ _PRUNED_TOOL_ARGUMENTS_MESSAGE = (
 )
 
 
+def _should_log_tool_failure_warning(tool_name: str, result: Any) -> bool:
+    """False for expected, model-actionable skill-management refusals."""
+    if tool_name != "skill_manage" or not isinstance(result, str):
+        return True
+    try:
+        data = json.loads(result)
+    except Exception:
+        return True
+    return not (isinstance(data, dict) and data.get("_read_before_write_required"))
+
+
 def _pruned_arguments_block(tool_name: str, args: Any) -> dict[str, Any] | None:
     """The blocked-call body (the JSON the model sees) when ``args`` carry a compression artifact, else ``None``."""
     paths = _context_pruned_argument_paths(tool_name, args)

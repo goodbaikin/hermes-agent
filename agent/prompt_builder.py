@@ -31,6 +31,7 @@ from agent.skill_utils import (
     iter_skill_index_files, parse_frontmatter, read_skill_text, scan_matches_manifest, skill_matches_apps, skill_matches_environment,
     skill_matches_platform, skill_matches_platform_list,
 )
+from agent.workspace_context import workspace_replace_hint
 from approval.threat_patterns import scan_for_threats as _scan_for_threats
 from session_rules.turns import STEER_MARKER_CLOSE, STEER_MARKER_OPEN
 from tools.skill_revocation import list_version, revoked_skills, split_revoked
@@ -1008,55 +1009,6 @@ def _embedder_environment_hint() -> str:
         (_config_readonly("agent.environment_hint").get("agent", {}) or {}).get("environment_hint", "")).strip()
 
 
-def _workspace_replace_hint(profile: Optional[str]) -> str:
-    """Describe a configured remote replacement workspace, if any."""
-    try:
-        from hermes_cli.config_backend import config_exists, read_config_doc
-        from hermes_cli.profiles import get_profile_dir
-        from hermes_constants import get_hermes_home
-
-        config_path = (
-            Path(get_profile_dir(profile)) / "config.yaml"
-            if profile else Path(get_hermes_home()) / "config.yaml"
-        )
-        if not config_exists(config_path):
-            return ""
-        config = read_config_doc(config_path) or {}
-        if config.get("workspace_mode", "extend") != "replace":
-            return ""
-        workspace_name = config.get("active_workspace", "default")
-        workspace = (config.get("workspaces", {}) or {}).get(workspace_name)
-        if not isinstance(workspace, dict):
-            return ""
-        node_id = workspace.get("node_id", "local")
-        if workspace_name == "default" or node_id == "local":
-            return ""
-        path_prefixes = workspace.get("path_prefixes", []) or []
-        platform_name = workspace.get("platform", "")
-        if platform_name:
-            os_hint = str(platform_name).capitalize()
-        elif node_id.startswith(("dev-win", "win-")) or any(
-            str(path).startswith(("C:/", "C:\\")) for path in path_prefixes
-        ):
-            os_hint = "Windows"
-        else:
-            os_hint = "Linux"
-        lines = [
-            f"Workspace execution context: {workspace_name} -> {node_id} ({os_hint})",
-            f"Default working directory: {path_prefixes[0] if path_prefixes else '(unknown)'}",
-        ]
-        if workspace.get("description"):
-            lines.append(f"Description: {workspace['description']}")
-        lines.append(
-            "ALL file and terminal operations are executed on this "
-            f"remote node ({node_id}), NOT on the local machine. Use absolute paths or paths "
-            "relative to the default working directory above."
-        )
-        return "\n".join(lines)
-    except Exception:
-        return ""
-
-
 def build_environment_hints(profile: Optional[str] = None) -> str:
     """Execution-environment block: local backends get host OS/home/cwd; remote/sandbox
     backends get ONLY the backend's own state (the agent's tools cannot touch the host).
@@ -1068,7 +1020,7 @@ def build_environment_hints(profile: Optional[str] = None) -> str:
     # open windows on the gateway host), and a sandbox-placed one is the sandbox probe's business.
     if not is_remote_backend:
         hints.append(_bot_screen_hint())
-        hints.append(_workspace_replace_hint(profile))
+        hints.append(workspace_replace_hint(profile))
     hints += [WSL_ENVIRONMENT_HINT] if is_wsl() else []
     return "\n\n".join(h for h in (*hints, _embedder_environment_hint()) if h)
 

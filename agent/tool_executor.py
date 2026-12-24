@@ -52,7 +52,7 @@ from agent.tool_dispatch_evidence import DISPATCH_INTERRUPTED, refuse_unrecorded
 from agent.tool_dispatch_helpers import (
     _NEVER_PARALLEL_TOOLS, _TerminalPostClaim, _blocked_tool_result, _bound_post_claim, _is_destructive_command,
     _refused_request_result, _release_post_claim, _append_subdir_hint_to_multimodal, _plan_tool_batch_segments, _pruned_arguments_block,
-    make_tool_result_message, untrusted_bridge_entry,
+    _should_log_tool_failure_warning, make_tool_result_message, untrusted_bridge_entry,
 )
 from session_rules.turns import _is_multimodal_tool_result, _multimodal_text_summary
 from terminal_backends.lifecycle import get_active_env
@@ -210,17 +210,6 @@ def _resolve_concurrent_tool_timeout() -> float | None:
         default=_DEFAULT_CONCURRENT_TOOL_TIMEOUT_S,
         env_var="HERMES_CONCURRENT_TOOL_TIMEOUT_S",
     )
-
-
-def _should_log_tool_failure_warning(tool_name: str, result: Any) -> bool:
-    """False for expected, model-actionable skill-management refusals."""
-    if tool_name != "skill_manage" or not isinstance(result, str):
-        return True
-    try:
-        data = json.loads(result)
-    except Exception:
-        return True
-    return not (isinstance(data, dict) and data.get("_read_before_write_required"))
 
 
 def _flush_session_db_after_tool_progress(agent, messages: list, *, stage: str, ahead: tuple = ()) -> bool:
