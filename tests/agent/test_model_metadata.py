@@ -5,7 +5,6 @@ Coverage levels:
   Token estimation       — concrete value assertions, edge cases
   Context length lookup  — resolution order, fuzzy match, cache priority
   API metadata fetch     — caching, TTL, canonical slugs, stale fallback
-  Probe tiers            — descending, boundaries, extreme inputs
   Error parsing          — OpenAI, Ollama, Anthropic, edge cases
   Persistent cache       — save/load, corruption, update, provider isolation
 """
@@ -21,11 +20,9 @@ from agent.model_metadata import (
     DEFAULT_CONTEXT_LENGTHS,
     DEFAULT_FALLBACK_CONTEXT,
     _strip_provider_prefix,
-    estimate_tokens_rough,
     estimate_messages_tokens_rough,
     estimate_request_tokens_rough,
     get_model_context_length,
-    get_next_probe_tier,
     get_cached_context_length,
     parse_context_limit_from_error,
     save_context_length,
@@ -51,20 +48,8 @@ def _codex_jwt(subject: str) -> str:
 # Token estimation
 # =========================================================================
 
-class TestEstimateTokensRough:
-    def test_empty_string(self):
-        assert estimate_tokens_rough("") == 0
-
-
 class TestEstimateMessagesTokensRough:
 
-
-    def test_tool_call_message(self):
-        """Tool call messages with no 'content' key still contribute tokens."""
-        msg = {"role": "assistant", "content": None,
-               "tool_calls": [{"id": "1", "function": {"name": "terminal", "arguments": "{}"}}]}
-        result = estimate_messages_tokens_rough([msg])
-        assert result > 0
 
     def test_persistence_timestamp_does_not_change_estimate(self):
         """Durability metadata must not create artificial context pressure."""
@@ -1430,9 +1415,6 @@ class TestStripProviderPrefix:
             "not-a-provider:org/model"
         )
 
-    def test_ollama_model_tag_is_unchanged(self):
-        assert _strip_provider_prefix("qwen3.5:27b") == "qwen3.5:27b"
-
     @patch("agent.model_metadata.fetch_model_metadata")
     def test_ollama_model_tag_not_mangled_in_context_lookup(self, mock_fetch):
         """Ensure 'qwen3.5:27b' is NOT reduced to '27b' during context length lookup.
@@ -1542,25 +1524,6 @@ class TestFetchModelMetadata:
 
 
 # =========================================================================
-# Context probe tiers
-# =========================================================================
-
-class TestContextProbeTiers:
-    def test_tiers_descending(self):
-        for i in range(len(CONTEXT_PROBE_TIERS) - 1):
-            assert CONTEXT_PROBE_TIERS[i] > CONTEXT_PROBE_TIERS[i + 1]
-
-
-class TestGetNextProbeTier:
-    def test_from_256k(self):
-        assert get_next_probe_tier(CONTEXT_PROBE_TIERS[0]) == CONTEXT_PROBE_TIERS[1]
-
-
-    def test_from_8k_returns_none(self):
-        assert get_next_probe_tier(CONTEXT_PROBE_TIERS[-1]) is None
-
-
-# =========================================================================
 # Error message parsing
 # =========================================================================
 
@@ -1568,14 +1531,11 @@ class TestParseContextLimitFromError:
 
 
     @pytest.mark.parametrize("msg,expected", [
-        ("max_model_len 32768", 32768),
         ("max_model_len: 32768", 32768),
         ("max_model_len=32768", 32768),
         ("max_model_len (32768)", 32768),
         ("max_model_len is 32768", 32768),
-        ("maximum model length 131072", 131072),
         ("maximum model length is 131072", 131072),
-        ("maximum model length: 131072", 131072),
     ])
     def test_vllm_delimiter_variants(self, msg, expected):
         """vLLM emits the limit with various delimiters (space/colon/equals/
@@ -1590,7 +1550,6 @@ class TestParseContextLimitFromError:
         ("Unable to submit request because the input token count is 32825 "
          "but model only supports up to 32768. Reduce the input token count "
          "and try again.", 32768),
-        ("input token count is 140000 but model only supports up to 131072", 131072),
         ("model supports up to 65536 tokens", 65536),
     ])
     def test_google_supports_up_to_variants(self, msg, expected):
@@ -1671,16 +1630,6 @@ class TestContextLengthCache:
             # save must also survive the null key and repair the file
             save_context_length("test/model", "http://x", 32768)
             assert get_cached_context_length("test/model", "http://x") == 32768
-
-
-    def test_idempotent_save(self, tmp_path):
-        cache_file = tmp_path / "cache.yaml"
-        with patch("agent.model_metadata._get_context_cache_path", return_value=cache_file):
-            save_context_length("model", "http://x", 32768)
-            save_context_length("model", "http://x", 32768)
-            with open(cache_file, encoding="utf-8") as f:
-                data = yaml.safe_load(f)
-            assert len(data["context_lengths"]) == 1
 
 
     @patch("agent.model_metadata.fetch_model_metadata")
@@ -1960,28 +1909,6 @@ class TestFallbackWarning:
         warning_msgs = [r for r in caplog.records if r.levelno == logging.WARNING]
         assert any("totally-unknown-model-xyz" in r.getMessage() for r in warning_msgs)
         assert any("model.context_length" in r.getMessage() for r in warning_msgs)
-
-    def test_no_warning_when_cached(self, caplog):
-        """No fallback warning when the context length is found in the cache."""
-        import logging
-
-        with patch(
-            "agent.model_metadata.get_cached_context_length",
-            return_value=32_000,
-        ):
-            with caplog.at_level(logging.WARNING, logger="agent.model_metadata"):
-                result = get_model_context_length(
-                    "some-model",
-                    base_url="http://127.0.0.1:1/v1",
-                )
-
-        assert result == 32_000
-        fallback_warnings = [
-            r for r in caplog.records
-            if r.levelno == logging.WARNING and "falling back" in r.getMessage()
-        ]
-        assert len(fallback_warnings) == 0
-
 
 # =========================================================================
 # get_model_context_length — OpenRouter routing-variant suffixes

@@ -38,7 +38,8 @@ def _approve_foreground_input(node_id, pid, window_id, action, keys=None):
     return _run_approval_gate(
         pattern_key=f"node-cua:foreground:{action}", description=description,
         display_target=f"{node_id}: {operation} (PID {pid}, window {window_id})",
-        autoapprove_log_prefix="Remote foreground input", human_only=True,
+        autoapprove_log_prefix="Remote foreground input", require_human=True, once_only=True,
+        no_human_block_message="This action requires a live human approval channel.",
     )
 
 
