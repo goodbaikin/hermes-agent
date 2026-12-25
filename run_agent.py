@@ -172,9 +172,11 @@ def _positive_int(value: Any) -> Optional[int]:
 
 
 def _review_should_defer(agent: Any, task_cfg: Optional[dict[str, Any]]) -> bool:
-    """True when an automatic background review targets the managed local runtime under ``defer: auto``."""
+    """True when an automatic background review waits: for its session under ``defer: idle``, for the
+    machine when it targets the managed local runtime under ``defer: auto``."""
     from agent.review_idle_queue import defer_mode, review_targets_managed_local
-    return defer_mode(task_cfg) == "auto" and review_targets_managed_local(agent, task_cfg)
+    mode = defer_mode(task_cfg)
+    return mode == "idle" or (mode == "auto" and review_targets_managed_local(agent, task_cfg))
 
 
 def _review_queue_key(agent: Any) -> str:
@@ -809,7 +811,8 @@ class AIAgent(
         """Post-turn review entry point: decide WHEN, then spawn.
 
         A review whose runtime is the MANAGED LOCAL llama-server is queued for machine idle (``defer: auto``)
-        instead of hitting the user's GPU mid-session; everything else spawns immediately. ``explicit``
+        instead of hitting the user's GPU mid-session, and ``defer: idle`` queues any review until its session
+        goes quiet; everything else spawns immediately. ``explicit``
         (/refine, with or without focus) is user-initiated: it bypasses the automatic-only delegate,
         ``enabled`` and idle-defer gates (#87250: ``enabled: false`` stops only automatic forks).
         """
@@ -890,7 +893,7 @@ class AIAgent(
     def _maybe_requeue_preempted_review(self, review_run, kwargs) -> None:
         """Requeue a deferred-mode review that a live turn cancelled.
 
-        Only for automatic reviews on the managed local runtime; bounded attempts stop a busy box cycling
+        Only for automatic reviews that wait in the queue; bounded attempts stop a busy box cycling
         forever.
         """
         try:

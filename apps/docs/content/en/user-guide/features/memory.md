@@ -531,13 +531,15 @@ execution moment moves.
 ```yaml
 auxiliary:
   background_review:
-    defer: auto            # auto (default) | never
-    defer_max_age_s: 1800  # run a queued review anyway after this long
+    defer: auto            # auto (default) | idle | never
+    defer_max_age_s: 1800  # auto: run a queued review anyway after this long
+    defer_idle_s: 1500     # idle: how long the session must be quiet first
 ```
 
 | Value | Behaviour |
 |-------|-----------|
 | `auto` (default) | Reviews whose runtime resolves to the managed local server are queued and run at idle; every other runtime (cloud, external servers) spawns immediately as before. |
+| `idle` | Every automatic review waits until its own session has had no turn for `defer_idle_s`, on any runtime. A review re-reads the whole conversation, so one review after a burst of turns costs far less than one per turn. Keep `defer_idle_s` below your provider's prompt-cache lifetime. `defer_max_age_s` does not apply. |
 | `never` | Old behavior everywhere: spawn immediately at turn end, even on the managed local GPU. |
 
 Queued reviews coalesce per session (a newer turn's snapshot replaces the

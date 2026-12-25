@@ -8,6 +8,11 @@ explicit /refine never defers). One slot per session, newest snapshot wins (a re
 the whole conversation, so coalescing is dedup, not loss); aged-out items (defer_max_age_s,
 default 30 min) dispatch regardless of idleness; in-memory best-effort like the immediate
 fork. Idle truth is the supervisor's /slots held for a settle window.
+
+``defer: idle`` queues the reviews of every runtime for another reason: each one re-reads the whole
+conversation, so a burst of turns pays for the same history again and again. Such an item waits until
+its own session has had no turn for ``defer_idle_s`` (other sessions and the age limit do not count),
+and one review then covers the burst.
 """
 
 from __future__ import annotations
@@ -26,20 +31,29 @@ logger = logging.getLogger(__name__)
 _IDLE_SETTLE_S = 15.0  # quiet window: two back-to-back prompts must not look idle, a coffee break must
 _POLL_INTERVAL_S = 5.0  # poll cadence while non-empty; the thread parks when empty
 _MAX_AGE_DEFAULT_S = 30.0 * 60.0  # dispatch regardless of idleness past this age
+_SESSION_IDLE_DEFAULT_S = 25.0 * 60.0  # ``defer: idle``: under the 30-minute prompt cache, so the replay is still a read
 
 
 def defer_mode(task_cfg: Optional[dict[str, Any]]) -> str:
-    """'auto' (default) or 'never' from auxiliary.background_review.defer."""
+    """'auto' (default), 'idle' or 'never' from auxiliary.background_review.defer."""
     raw = str((task_cfg or {}).get("defer", "auto")).strip().lower()
-    return raw if raw in ("auto", "never") else "auto"
+    return raw if raw in ("auto", "idle", "never") else "auto"
+
+
+def _positive_seconds(task_cfg: Optional[dict[str, Any]], key: str, default: float) -> float:
+    try:
+        value = float((task_cfg or {}).get(key, default))
+    except (TypeError, ValueError):
+        return default
+    return value if value > 0 else default
 
 
 def defer_max_age_s(task_cfg: Optional[dict[str, Any]]) -> float:
-    try:
-        value = float((task_cfg or {}).get("defer_max_age_s", _MAX_AGE_DEFAULT_S))
-    except (TypeError, ValueError):
-        return _MAX_AGE_DEFAULT_S
-    return value if value > 0 else _MAX_AGE_DEFAULT_S
+    return _positive_seconds(task_cfg, "defer_max_age_s", _MAX_AGE_DEFAULT_S)
+
+
+def defer_idle_s(task_cfg: Optional[dict[str, Any]]) -> float:
+    return _positive_seconds(task_cfg, "defer_idle_s", _SESSION_IDLE_DEFAULT_S)
 
 
 def review_targets_managed_local(agent: Any, task_cfg: Optional[dict[str, Any]]) -> bool:
@@ -69,6 +83,11 @@ class _PendingReview:
     # Other review-shaped work under the same idle rules (a plugin session fork): run this instead
     # of the agent's review spawn. ``kwargs["task_cfg"]`` still drives the age-out.
     dispatch: Optional[Callable[[], None]] = None
+    session_quiet_since: float = 0.0  # ``defer: idle``: when this session's last turn ended
+
+    @property
+    def waits_for_session(self) -> bool:
+        return defer_mode(self.kwargs.get("task_cfg")) == "idle"
 
 
 class ReviewIdleQueue:
@@ -80,19 +99,25 @@ class ReviewIdleQueue:
         self._wake = threading.Event()
         self._thread: Optional[threading.Thread] = None
         self._live_turns = 0
+        self._live_sessions: dict[str, int] = {}
         self._quiet_since: Optional[float] = None
         # Test seams — replaced by unit tests, never in production.
         self._now: Callable[[], float] = time.monotonic
         self._server_idle: Callable[[], bool] = _managed_server_idle
 
-    def note_turn_started(self) -> None:
+    def note_turn_started(self, session_key: str = "") -> None:
         with self._lock:
             self._live_turns += 1
+            self._live_sessions[session_key] = self._live_sessions.get(session_key, 0) + 1
             self._quiet_since = None
 
-    def note_turn_finished(self) -> None:
+    def note_turn_finished(self, session_key: str = "") -> None:
         with self._lock:
             self._live_turns = max(0, self._live_turns - 1)
+            if (left := self._live_sessions.pop(session_key, 0) - 1) > 0:
+                self._live_sessions[session_key] = left
+            if (item := self._pending.get(session_key)) is not None:
+                item.session_quiet_since = self._now()
             if self._live_turns == 0:
                 self._quiet_since = self._now()
         self._wake.set()
@@ -106,12 +131,13 @@ class ReviewIdleQueue:
         with self._lock:
             existing = self._pending.get(session_key)
             enqueued_at = existing.enqueued_at if existing is not None else self._now()
-            item = _PendingReview(agent, session_key, kwargs, enqueued_at, contextvars.copy_context(), dispatch)
+            item = _PendingReview(agent, session_key, kwargs, enqueued_at, contextvars.copy_context(), dispatch,
+                                  session_quiet_since=self._now())
             if existing is not None and existing.dispatch is None and dispatch is None:
                 # A preempted review comes back with its old snapshot; the one queued since is newer.
                 newest = existing if kwargs.get("_requeue_attempts") else item
                 both = (existing.kwargs, kwargs)
-                item = replace(newest, kwargs={
+                item = replace(newest, session_quiet_since=item.session_quiet_since, kwargs={
                     **newest.kwargs, "_requeue_attempts": max(kw.get("_requeue_attempts", 0) for kw in both),
                     **{scope: any(kw.get(scope) for kw in both) for scope in ("review_memory", "review_skills")}})
             self._pending[session_key] = item
@@ -150,22 +176,27 @@ class ReviewIdleQueue:
         return self.quiet_period()[0]
 
     def _pop_dispatchable(self) -> Optional[_PendingReview]:
-        """Oldest aged-out item, else the oldest item once quiet+idle hold."""
+        """Oldest item that is due by itself (aged out, or its session is idle), else the oldest
+        machine-idle item once quiet+idle hold."""
         with self._lock:
-            if not self._pending:
-                return None
             now = self._now()
-            aged = [p for p in self._pending.values()
-                    if now - p.enqueued_at >= defer_max_age_s(p.kwargs.get("task_cfg"))]
-            candidate = min(aged, key=lambda p: p.enqueued_at) if aged else None
-        if candidate is None and (self._quiet_for() < _IDLE_SETTLE_S or not self._server_idle()):
+            due = [p for p in self._pending.values() if self._due(p, now)]
+            if due:
+                return self._pending.pop(min(due, key=lambda p: p.enqueued_at).session_key)
+            if all(p.waits_for_session for p in self._pending.values()):
+                return None
+        if self._quiet_for() < _IDLE_SETTLE_S or not self._server_idle():
             return None
         with self._lock:
-            if candidate is None:
-                if not self._pending:
-                    return None
-                candidate = min(self._pending.values(), key=lambda p: p.enqueued_at)
-            return self._pending.pop(candidate.session_key, None)
+            waiting = [p for p in self._pending.values() if not p.waits_for_session]
+            return self._pending.pop(min(waiting, key=lambda p: p.enqueued_at).session_key) if waiting else None
+
+    def _due(self, item: _PendingReview, now: float) -> bool:
+        task_cfg = item.kwargs.get("task_cfg")
+        if item.waits_for_session:
+            return (item.session_key not in self._live_sessions
+                    and now - item.session_quiet_since >= defer_idle_s(task_cfg))
+        return now - item.enqueued_at >= defer_max_age_s(task_cfg)
 
     def _run(self) -> None:
         while True:

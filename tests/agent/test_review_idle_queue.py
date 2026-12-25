@@ -33,6 +33,7 @@ def test_defer_mode_values():
     assert defer_mode({"defer": "auto"}) == "auto"
     assert defer_mode({"defer": "never"}) == "never"
     assert defer_mode({"defer": "NEVER"}) == "never"
+    assert defer_mode({"defer": "idle"}) == "idle"
     # Unknown values fall back to auto (the safe, documented default).
     assert defer_mode({"defer": "sometimes"}) == "auto"
     assert defer_mode({"defer": 3}) == "auto"
@@ -165,6 +166,46 @@ def test_dispatch_blocked_by_busy_server():
     assert q.pending_count() == 1
 
 
+def test_idle_mode_reviews_a_burst_of_turns_once_after_its_own_session_is_quiet():
+    q, clock = _make_queue(server_idle=False)
+    agent = _FakeAgent()
+    cfg = {"defer": "idle", "defer_idle_s": 600, "defer_max_age_s": 60}
+    q.note_turn_started("other")  # another session stays busy throughout
+
+    for turn in range(5):  # 40 minutes of work with short pauses: well past the age limit
+        q.note_turn_started("s1")
+        clock["t"] += 300
+        q.enqueue(agent, "s1", {"messages_snapshot": [turn], "task_cfg": cfg})
+        q.note_turn_finished("s1")
+        clock["t"] += 200
+        assert q._pop_dispatchable() is None
+
+    # A turn that queues no review of its own still counts as activity, however long it runs.
+    q.note_turn_started("s1")
+    clock["t"] += 5000
+    assert q._pop_dispatchable() is None
+    q.note_turn_finished("s1")
+    clock["t"] += 599
+    assert q._pop_dispatchable() is None
+    clock["t"] += 1
+    item = q._pop_dispatchable()
+    assert item is not None and item.kwargs["messages_snapshot"] == [4]
+    assert q.pending_count() == 0
+
+
+def test_idle_mode_item_does_not_ride_on_a_quiet_machine():
+    q, clock = _make_queue()
+    agent = _FakeAgent()
+    q.enqueue(agent, "cloud", {"task_cfg": {"defer": "idle", "defer_idle_s": 600}})
+    q.enqueue(agent, "local", {"task_cfg": {}})
+    q.note_turn_started()
+    q.note_turn_finished()
+    clock["t"] += _IDLE_SETTLE_S + 1
+    assert q._pop_dispatchable().session_key == "local"
+    assert q._pop_dispatchable() is None
+    assert q.pending_count() == 1
+
+
 def test_aged_out_item_dispatches_despite_busy_server():
     q, clock = _make_queue(server_idle=False)
     agent = _FakeAgent()
@@ -268,6 +309,12 @@ def test_wrapper_refine_bypasses_queue(monkeypatch):
     assert calls["enqueued"] == []
     assert len(calls["spawned"]) == 1
     assert calls["spawned"][0]["focus"] == "save the deploy workflow"
+
+
+def test_wrapper_idle_mode_defers_a_cloud_review(monkeypatch):
+    spawn, calls = _wrapper_agent(monkeypatch, defer="idle", managed=False)
+    spawn([{"role": "user", "content": "hi"}], review_skills=True)
+    assert len(calls["enqueued"]) == 1 and calls["spawned"] == []
 
 
 def test_wrapper_bare_refine_bypasses_queue(monkeypatch):
