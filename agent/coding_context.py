@@ -543,6 +543,9 @@ def build_coding_workspace_block(cwd: Optional[str | Path] = None) -> str:
     from tools.context import host_feature_enabled
     if not host_feature_enabled("workspace_snapshot"):
         return ""  # the agent's workspace is in its sandbox; this host's cwd says nothing about it
+    from agent.workspace_router import should_route_to_node
+    if should_route_to_node("terminal"):
+        return ""  # it is on a remote node, which the workspace hint already names
     git_root, root = _workspace_roots(cwd)
     if root is None:
         return ""

@@ -22,6 +22,7 @@ from urllib.parse import quote, unquote
 from hermes_cli._subprocess_compat import windows_hide_flags
 from hermes_cli.process_identity import own_process_groups, register_child, release_process_group_once_empty
 
+from agent.lsp.projects import project_settings
 from agent.lsp.protocol import (
     ERROR_CONTENT_MODIFIED, ERROR_METHOD_NOT_FOUND, LSPProtocolError, LSPRequestError, classify_message,
     encode_message, make_error_response, make_notification, make_request, make_response, read_message,
@@ -152,7 +153,7 @@ class LSPClient:
     def __init__(self, *, server_id: str, workspace_root: str, command: list[str],
                  env: Optional[dict[str, str]] = None, cwd: Optional[str] = None,
                  initialization_options: Optional[dict[str, Any]] = None,
-                 seed_diagnostics_on_first_push: bool = False) -> None:
+                 seed_diagnostics_on_first_push: bool = False, projects: Any = None) -> None:
         self.server_id = server_id
         self.workspace_root = workspace_root
         # Roots this server serves.  Single-root servers only ever hold ``workspace_root``;
@@ -162,6 +163,7 @@ class LSPClient:
         self._env = env
         self._cwd = cwd or workspace_root
         self._init_options = initialization_options or {}
+        self._projects = projects  # lsp.projects: settings answered for one root only
         self._seed_first_push = seed_diagnostics_on_first_push
 
         self._proc: Optional[asyncio.subprocess.Process] = None
@@ -582,7 +584,8 @@ class LSPClient:
         return self._workspace_folders()
 
     async def _handle_workspace_configuration(self, params: Any) -> Any:
-        """Walk dotted ``section`` paths through initializationOptions; null when missing."""
+        """Walk dotted ``section`` paths through the project's own settings, then initializationOptions;
+        null when missing."""
         if not isinstance(params, dict):
             return [None]
         return [self._config_section(item) for item in params.get("items") or []]
@@ -591,9 +594,16 @@ class LSPClient:
         if not isinstance(item, dict):
             return None
         section = item.get("section")
-        if not section or not self._init_options:
-            return self._init_options or None
-        cur: Any = self._init_options
+        project = project_settings(self._projects, uri_to_path(item.get("scopeUri") or file_uri(self.workspace_root)))
+        base = self._section_of(self._init_options, section)
+        own = self._section_of(project[1], section) if project and section else None
+        return {**base, **own} if isinstance(base, dict) and isinstance(own, dict) else base if own is None else own
+
+    @staticmethod
+    def _section_of(options: dict[str, Any], section: Any) -> Any:
+        if not section or not options:
+            return options or None
+        cur: Any = options
         for part in str(section).split("."):
             if not (isinstance(cur, dict) and part in cur):
                 return None

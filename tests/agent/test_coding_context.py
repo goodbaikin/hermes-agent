@@ -334,3 +334,10 @@ class TestDetection:
         cfg = {"agent": {"coding_context": "auto"}}
         assert cc.is_coding_context(platform="cli", cwd=sub, config=cfg) is True
 
+
+
+def test_no_host_snapshot_when_the_workspace_is_on_a_remote_node(tmp_path, monkeypatch):
+    _git_init(tmp_path)
+    assert str(tmp_path) in cc.build_coding_workspace_block(tmp_path)
+    monkeypatch.setattr("agent.workspace_router.should_route_to_node", lambda _tool: "dev-win01")
+    assert cc.build_coding_workspace_block(tmp_path) == ""

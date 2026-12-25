@@ -1,5 +1,6 @@
 """Hermes node-client execution backend."""
 
+import ntpath
 from typing import NamedTuple, Optional
 
 from agent import workspace_router
@@ -14,6 +15,11 @@ PTY_UNSUPPORTED = "Remote node terminal does not support agent-managed PTY execu
 class NodeRoute(NamedTuple):
     node_id: str
     workdir: str
+
+    @property
+    def is_windows(self) -> bool:
+        """Its commands run in PowerShell."""
+        return bool(ntpath.splitdrive(self.workdir)[0])
 
 
 def terminal_node_route() -> Optional[NodeRoute]:

@@ -435,11 +435,17 @@ def _looks_like_help_or_version_command(command: str) -> bool:
     )
 
 
-def _foreground_background_guidance(command: str) -> str | None:
+# PowerShell's call operator: `&` where a command starts (`& $exe -x`, `$r = & "C:/a b.exe"`).
+_POWERSHELL_CALL_RE = re.compile(r"(^|[;|{(=\n]|&&)(\s*)&(?=\s*[\w$\"'(.{\\/])")
+
+
+def _foreground_background_guidance(command: str, *, powershell: bool = False) -> str | None:
     """Guidance text when a foreground command looks long-lived or uses shell
     backgrounding (it should be a managed background session), else None."""
     if _looks_like_help_or_version_command(command):
         return None
+    if powershell:
+        command = _POWERSHELL_CALL_RE.sub(r"\1\2 ", command)
     unquoted = _strip_quotes(command)
     return next((msg for hit, msg in _FOREGROUND_GUIDANCE if hit(unquoted)), None)
 

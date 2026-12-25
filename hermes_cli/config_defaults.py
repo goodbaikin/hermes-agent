@@ -2363,10 +2363,10 @@ DEFAULT_CONFIG: dict[str, Any] = {
         # value, skips the install (no silent fallback to npm) so a pnpm/yarn supply-chain policy is
         # never bypassed.
         "package_manager": "npm",
-        # Idle seconds before a server is shut down (respawned on demand), so long- running
-        # processes don't accumulate stale children (hundreds of MB + pipe FDs each) across
-        # worktrees. 0 = keep servers for process lifetime.
+        # Idle seconds before a server is shut down (respawned on demand), so stale children (hundreds of MB
+        # + pipe FDs each) don't pile up across worktrees. 0 = keep servers for process lifetime.
         "idle_timeout": 600.0,
+        "projects": {},  # directory (local or on a node) -> that project's own server settings, by section
         # Per-server overrides keyed by registry server_id (pyright, gopls...): disabled: true;
         # command: ["path/to/server", "--stdio"] (bypasses auto- install); env: {...};
         # initialization_options: {...} (merged into LSP initializationOptions).

@@ -11,6 +11,7 @@ import ntpath
 import os
 from typing import Any, Optional
 
+from agent.lsp.projects import configured_projects, project_settings
 from agent.lsp.reporter import report_for_file
 from agent.workspace_manager import get_node_workdir
 from tools.node_invoke import node_invoke
@@ -49,8 +50,8 @@ def _node_path(node_id: str, path: str) -> str:
     return f"{workdir.removesuffix('/')}/{path}"
 
 
-def _read_text(node_id: str, path: str, offset: int = 1, limit: int | None = None) -> tuple[str, bool]:
-    """Text with LF line endings, and whether the file on the node uses CRLF."""
+def _read_text(node_id: str, path: str, offset: int = 1, limit: int | None = None) -> tuple[str, bool, str]:
+    """Text with LF line endings, whether the file on the node uses CRLF, and its encoding."""
     params: dict[str, Any] = {"path": _node_path(node_id, path), "encoding": "utf-8"}
     if offset is not None:
         params["offset"] = offset
@@ -58,8 +59,10 @@ def _read_text(node_id: str, path: str, offset: int = 1, limit: int | None = Non
         params["limit"] = limit
     payload = _parse_result(node_invoke(node_id, "file.read", params))["payload"]
     if payload.get("binary") or payload.get("encoding") == "base64":
-        return base64.b64decode(payload["content"]).decode("utf-8-sig"), False  # BOM auto-remove
-    return payload.get("content", ""), payload.get("lineEnding") == "crlf"
+        return base64.b64decode(payload["content"]).decode("utf-8-sig"), False, "utf-8"  # BOM auto-remove
+    if payload.get("error"):
+        raise RuntimeError(payload["error"])
+    return payload.get("content", ""), payload.get("lineEnding") == "crlf", payload.get("encoding") or "utf-8"
 
 
 def node_read(node_id: str, path: str, offset: int = 1, limit: int | None = None) -> str:
@@ -67,24 +70,24 @@ def node_read(node_id: str, path: str, offset: int = 1, limit: int | None = None
     return _read_text(node_id, path, offset, limit)[0]
 
 
-def node_write(node_id: str, path: str, content: str) -> dict[str, Any]:
+def node_write(node_id: str, path: str, content: str, encoding: str = "utf-8") -> dict[str, Any]:
     """Write a file to a node (text)."""
     return _parse_result(node_invoke(node_id, "file.write", {
         "path": _node_path(node_id, path),
-        "content": base64.b64encode(content.encode("utf-8")).decode(),
+        "content": base64.b64encode(content.encode(encoding)).decode(),
     }))
 
 
 def node_patch(node_id: str, path: str, changes: list[dict[str, Any]]) -> dict[str, Any]:
-    """Apply content-based patches to a file on a node, keeping its line endings."""
-    text, crlf = _read_text(node_id, path)
+    """Apply content-based patches to a file on a node, keeping its line endings and encoding."""
+    text, crlf, encoding = _read_text(node_id, path)
     for change in changes:
         old, new = (("\n".join(part) if isinstance(part, list) else part).replace("\r\n", "\n")
                     for part in (change["old"], change["new"]))
         if old not in text:
             raise ValueError(f"Patch target not found: {old[:100]}...")
         text = text.replace(old, new, 1)
-    return node_write(node_id, path, text.replace("\n", "\r\n") if crlf else text)
+    return node_write(node_id, path, text.replace("\n", "\r\n") if crlf else text, encoding)
 
 
 def node_patch_v4a(node_id: str, patch: str, base_dir: str | None = None) -> dict[str, Any]:
@@ -99,6 +102,7 @@ def node_patch_v4a(node_id: str, patch: str, base_dir: str | None = None) -> dic
 _LSP_LANGUAGES = {
     ".cs": "csharp", ".py": "python", ".pyi": "python", ".rs": "rust", ".go": "go",
     ".ts": "typescript", ".mts": "typescript", ".cts": "typescript", ".tsx": "typescriptreact",
+    ".ps1": "powershell", ".psm1": "powershell", ".psd1": "powershell",
     ".js": "javascript", ".mjs": "javascript", ".cjs": "javascript", ".jsx": "javascriptreact",
 }
 
@@ -112,10 +116,11 @@ def node_lsp_lint(node_id: str, path: str, content: str, baseline: str | None = 
     language = _LSP_LANGUAGES.get(os.path.splitext(path)[1].lower())
     if language is None:
         return None
+    project_root, settings = project_settings(configured_projects(), path) or (None, None)
     try:
         payload = _parse_result(node_invoke(node_id, "lsp", {
             "action": "lint_after_write", "language": language, "file_path": path,
-            "content": content, "baseline": baseline,
+            "content": content, "baseline": baseline, "project_root": project_root, "settings": settings,
         }, timeout_ms=60000))["payload"]
         error = payload.get("error")
     except (RuntimeError, ValueError) as exc:  # node offline, command refused, malformed reply
@@ -210,32 +215,20 @@ def node_list_dir(node_id: str, path: str) -> list[dict[str, Any]]:
 def node_search(node_id: str, pattern: str, path: str = ".", file_glob: str | None = None, 
                 target: str = "content", limit: int = 50) -> list[dict[str, Any]]:
     """Search files on a node using native node commands (search.content/search.files)."""
-    
-    # Resolve relative path to absolute for local node
-    if not path.startswith("/") and not path.startswith("~") and not path.startswith("C:"):
-        if node_id == "local":
-            import os
-            path = os.path.abspath(path)
-        else:
-            from agent.workspace_manager import get_node_workdir
-            workdir = get_node_workdir(node_id)
-            if workdir:
-                prefix = workdir if workdir.endswith("/") else workdir + "/"
-                path = prefix + path
-    
+    path = _node_path(node_id, path)
     if target == "files":
         result_str = node_invoke(node_id, "search.files", {
             "pattern": file_glob or pattern,
             "path": path,
             "limit": limit,
-        })
+        }, timeout_ms=60000)
     else:
         result_str = node_invoke(node_id, "search.content", {
             "pattern": pattern,
             "path": path,
             "file_glob": file_glob,
             "limit": limit,
-        })
+        }, timeout_ms=60000)
     
     result = _parse_result(result_str)
     payload = result["payload"]
@@ -262,24 +255,11 @@ def node_search(node_id: str, pattern: str, path: str = ".", file_glob: str | No
 
 def node_find_files(node_id: str, pattern: str, path: str = ".", limit: int = 50) -> list[str]:
     """Find files by name pattern on a node using native search.files command."""
-    
-    # Resolve relative path to absolute for local node
-    if not path.startswith("/") and not path.startswith("~") and not path.startswith("C:"):
-        if node_id == "local":
-            import os
-            path = os.path.abspath(path)
-        else:
-            from agent.workspace_manager import get_node_workdir
-            workdir = get_node_workdir(node_id)
-            if workdir:
-                prefix = workdir if workdir.endswith("/") else workdir + "/"
-                path = prefix + path
-
     result_str = node_invoke(node_id, "search.files", {
         "pattern": pattern,
-        "path": path,
+        "path": _node_path(node_id, path),
         "limit": limit,
-    })
+    }, timeout_ms=60000)
     
     result = _parse_result(result_str)
     payload = result["payload"]
@@ -560,7 +540,7 @@ try:
         toolset="node",
         schema={
             "name": "node_search",
-            "description": "Search file contents on a node (OS-agnostic: uses ripgrep on Linux, PowerShell on Windows)",
+            "description": "Search file contents on a node with a regular expression",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -612,7 +592,7 @@ try:
         toolset="node",
         schema={
             "name": "node_browser_debug_status",
-            "description": "Inspect a node's Chromium-family remote debugging endpoint and get the CDP URL to use with /browser connect",
+            "description": "Get the CDP URL of a node's debuggable browser. Use it with /browser connect",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -634,7 +614,7 @@ try:
         toolset="node",
         schema={
             "name": "node_browser_debug_launch",
-            "description": "Launch a Chromium-family browser on a node with remote debugging enabled for later /browser connect use",
+            "description": "Launch a node's browser with remote debugging. Use it later with /browser connect",
             "parameters": {
                 "type": "object",
                 "properties": {

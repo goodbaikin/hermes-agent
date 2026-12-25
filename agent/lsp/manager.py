@@ -164,6 +164,7 @@ class LSPService:
         warmup_timeout: float = 0.0,
         exclude_roots: Any = None,
         trusted_workspaces: Any = None,
+        projects: Any = None,
     ) -> None:
         self._enabled = enabled
         self._wait_mode = wait_mode if wait_mode in {"document", "full"} else "document"
@@ -182,6 +183,7 @@ class LSPService:
         # was meant to avoid.
         self._exclude_roots: Optional[list[str]] = _parse_exclude_roots(exclude_roots)
         self._trusted_workspaces: list[str] = parse_trusted_workspaces(trusted_workspaces)
+        self._projects = projects  # lsp.projects, see agent.lsp.projects
         self._untrusted_skipped: set = set()  # (server_id, root) pairs denied by workspace trust
         self._operator_roots = frozenset(operator_workspace_roots())  # see _note_operator_roots
 
@@ -244,6 +246,7 @@ class LSPService:
             warmup_timeout=_float_or(lsp_cfg.get("warmup_timeout"), 0.0),
             exclude_roots=lsp_cfg.get("exclude_roots"),
             trusted_workspaces=lsp_cfg.get("trusted_workspaces"),
+            projects=lsp_cfg.get("projects"),
         )
 
     def _candidates(self, file_path: str) -> list[ServerDef]:
@@ -638,6 +641,7 @@ class LSPService:
             server_id=srv.server_id, workspace_root=spec.workspace_root, command=spec.command, env=spec.env,
             cwd=spec.cwd, initialization_options=spec.initialization_options,
             seed_diagnostics_on_first_push=spec.seed_diagnostics_on_first_push or srv.seed_first_push,
+            projects=self._projects,
         )
         try:
             await client.start()

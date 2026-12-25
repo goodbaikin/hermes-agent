@@ -1443,7 +1443,7 @@ def _plan_execution(
         # background=true does), so run it that way instead of spending a model turn on a resend.
         auto_bg = trailing_amp_background_command(command)
         if auto_bg is None:
-            guidance = _foreground_background_guidance(command)
+            guidance = _foreground_background_guidance(command, powershell=bool(node and node.is_windows))
             if guidance:
                 raise _Rejected(_error_json(guidance, status="error"))
             if timeout and timeout > FOREGROUND_MAX_TIMEOUT:

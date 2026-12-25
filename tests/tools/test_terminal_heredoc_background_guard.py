@@ -322,3 +322,16 @@ class TestStripHelpers:
         # python bitwise-and inside a quoted body as payload, not a background operator.
         cmd = "python3 - <<'PY'" + NL + "z = a " + AMP + " b" + NL + "PY"
         assert (" " + AMP + " ") not in strip_inert_heredoc_bodies(cmd)
+
+
+@pytest.mark.parametrize("command", [
+    "& $exe --self-test", "$d = 'C:/a b/dumpbin.exe'; & $d /nologo x.dll | Select-Object -First 3",
+    "$db = & 'C:/a b/vswhere.exe' -latest", "foreach ($i in 1,2) { & $tool $i }", "$a = 1\n& \"$dir/x.exe\"",
+])
+def test_powershell_call_operator_is_not_backgrounding(command):
+    assert guidance(command, powershell=True) is None
+
+
+@pytest.mark.parametrize("command", ["python server.py &", "./a.exe & ./b.exe", "& $exe & Start-Sleep 1"])
+def test_powershell_background_operator_is_still_refused(command):
+    assert guidance(command, powershell=True) is not None

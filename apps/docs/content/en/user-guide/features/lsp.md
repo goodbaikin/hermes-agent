@@ -406,6 +406,9 @@ lsp:
   # clamped to 30 so a sweep can never reap a client mid-operation.
   idle_timeout: 600
 
+  # Settings for one project (see "Per-project settings" below).
+  projects: {}
+
   # Per-server overrides (all optional).
   servers:
     pyright:
@@ -419,6 +422,37 @@ lsp:
     typescript:
       disabled: true       # skip TS even when its extensions match
 ```
+
+### Per-project settings
+
+Some projects need settings of their own, for example when code adds
+folders to `sys.path` at run time and the server then cannot resolve its
+imports. `lsp.projects` maps a project directory to the server's own
+workspace settings, the ones an editor would keep for that project:
+
+```yaml
+lsp:
+  projects:
+    ~/code/my-app:
+      python:              # pyright
+        analysis:
+          extraPaths: ["src/server"]
+      ty:                  # ty
+        configuration:
+          environment:
+            extra-paths: ["${workspaceFolder}/src/server"]
+            python-platform: win32
+```
+
+Hermes answers the server's `workspace/configuration` requests with these
+values. The innermost matching directory applies, `~` is expanded, and
+`${workspaceFolder}` becomes the directory. Settings files in the project
+(`pyrightconfig.json`, `ty.toml`, ...) work as usual.
+
+The directory may also be on a remote node. There it is used as the
+project root as well (C# keeps using the folder of its solution), and
+without a `python.pythonPath` the node picks the nearest `.venv` or `venv`
+that has packages installed.
 
 ### Per-server keys
 
