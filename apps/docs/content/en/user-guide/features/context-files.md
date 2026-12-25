@@ -67,6 +67,8 @@ This approach has two advantages over loading everything at startup:
 
 Each subdirectory is checked at most once per session. The discovery also walks up parent directories, so reading `backend/src/main.py` will discover `backend/AGENTS.md` even if `backend/src/` has no context file of its own.
 
+Repositories on a node work the same way: the first tool call that touches one adds its path, branch and `AGENTS.md` (or `CLAUDE.md`) to the tool result.
+
 :::info
 Subdirectory context files go through the same [security scan](#security-prompt-injection-protection) as startup context files. Malicious files are blocked.
 :::
