@@ -5,7 +5,7 @@ from pathlib import Path
 
 def test_node_client_dotenv_overrides_stale_env(monkeypatch, tmp_path):
     source = (
-        Path("/home/goodbaikin/.hermes/hermes-agent/node_client/hermes_node_client.py")
+        Path(__file__).resolve().parents[2].joinpath("node_client", "hermes_node_client.py")
         .read_text(encoding="utf-8")
     )
     script_path = tmp_path / "hermes_node_client.py"
@@ -28,7 +28,7 @@ def test_node_client_dotenv_overrides_stale_env(monkeypatch, tmp_path):
 
 def test_node_client_dotenv_with_bom_loads_node_id(monkeypatch, tmp_path):
     source = (
-        Path("/home/goodbaikin/.hermes/hermes-agent/node_client/hermes_node_client.py")
+        Path(__file__).resolve().parents[2].joinpath("node_client", "hermes_node_client.py")
         .read_text(encoding="utf-8")
     )
     script_path = tmp_path / "hermes_node_client.py"
@@ -50,7 +50,7 @@ def test_node_client_dotenv_with_bom_loads_node_id(monkeypatch, tmp_path):
 
 def test_node_client_defaults_node_id_to_hostname(monkeypatch, tmp_path):
     source = (
-        Path("/home/goodbaikin/.hermes/hermes-agent/node_client/hermes_node_client.py")
+        Path(__file__).resolve().parents[2].joinpath("node_client", "hermes_node_client.py")
         .read_text(encoding="utf-8")
     )
     script_path = tmp_path / "hermes_node_client.py"

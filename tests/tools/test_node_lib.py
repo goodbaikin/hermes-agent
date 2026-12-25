@@ -1,5 +1,8 @@
+import base64
 import json
 from unittest.mock import patch
+
+import pytest
 
 from tools import node_lib
 
@@ -75,3 +78,41 @@ def test_node_exec_local_runs_on_this_host_with_stdin_and_cwd(tmp_path, monkeypa
 
     routed.assert_not_called()
     assert result["payload"] == {"output": f"{tmp_path}\nあ\n", "stderr": "", "exit_code": 3}
+
+
+@pytest.mark.parametrize(("ending", "expected"), [("lf", b"a\nB\nc\n"), ("crlf", b"a\r\nB\r\nc\r\n")])
+def test_node_patch_keeps_the_line_endings_of_the_file(ending, expected):
+    written = {}
+
+    def invoke(_node, command, params, **_kwargs):
+        if command == "file.read":
+            return json.dumps({"ok": True, "payload": {"content": "a\nb\nc\n", "lineEnding": ending}})
+        written[params["path"]] = base64.b64decode(params["content"])
+        return json.dumps({"ok": True, "payload": {}})
+
+    with patch("tools.node_lib.node_invoke", side_effect=invoke):
+        node_lib.node_patch("main", "D:/work/a.txt", [{"old": "a\r\nb", "new": "a\r\nB"}])
+    assert written == {"D:/work/a.txt": expected}
+
+
+_ERROR = {"severity": 1, "code": "CS0029", "message": "no conversion", "range": {"start": {"line": 4, "character": 2}}}
+
+
+@pytest.mark.parametrize(("response", "expected"), [
+    ({"ok": True, "payload": {"diagnostics": []}}, None),
+    ({"ok": True, "payload": {"diagnostics": [{**_ERROR, "severity": 2}]}}, None),
+    ({"ok": True, "payload": {"diagnostics": [_ERROR]}}, "ERROR [5:3] no conversion [CS0029]"),
+    ({"ok": True, "payload": {"error": "gopls is not installed"}}, "did not run, so errors in this edit are unknown: gopls"),
+    ({"ok": False, "error": {"message": "node offline"}}, "did not run, so errors in this edit are unknown: Node operation failed: node offline"),
+])
+def test_node_lsp_lint_tells_a_clean_edit_from_an_unchecked_one(response, expected):
+    with patch("tools.node_lib.node_invoke", return_value=json.dumps(response)) as invoke:
+        result = node_lib.node_lsp_lint("dev-win01", "C:/work/a.cs", "new", "old")
+    assert invoke.call_args.args[2]["baseline"] == "old"
+    assert result is None if expected is None else expected in result
+
+
+def test_node_lsp_lint_skips_files_no_server_covers():
+    with patch("tools.node_lib.node_invoke") as invoke:
+        assert node_lib.node_lsp_lint("dev-win01", "C:/work/a.txt", "x") is None
+    invoke.assert_not_called()

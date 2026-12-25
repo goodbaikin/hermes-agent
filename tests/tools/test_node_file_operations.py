@@ -53,7 +53,8 @@ def test_node_file_backend_read_write_patch_search(monkeypatch):
 
     monkeypatch.setattr(node_file_operations, "node_invoke", fake_invoke)
     monkeypatch.setattr(node_file_operations.node_lib, "node_write", fake_write)
-    monkeypatch.setattr(node_file_operations.node_lib, "node_lsp_lint", lambda *a, **k: [])
+    checked = []
+    monkeypatch.setattr(node_file_operations.node_lib, "node_lsp_lint", lambda *a: checked.append(a[1:]))
 
     ops = NodeFileOperations("dev-win01", "C:\\work")
     read = ops.read_file("C:\\work\\sample.txt", offset=2, limit=1)
@@ -71,6 +72,10 @@ def test_node_file_backend_read_write_patch_search(monkeypatch):
     patched = ops.patch_replace("C:\\work\\sample.txt", "two", "TWO")
     assert patched.success is True
     assert files["C:\\work\\sample.txt"] == "one\nTWO\nthree\n"
+    assert checked == [
+        ("C:\\work\\new.json", '{"ok": true}\n', None),
+        ("C:\\work\\sample.txt", "one\nTWO\nthree\n", "one\ntwo\nthree\n"),
+    ]
 
     searched = ops.search("TWO", path="C:\\work", order="discovery")
     assert searched.matches[0].path == "C:\\work\\sample.txt"
@@ -95,3 +100,21 @@ def test_remote_file_path_and_backend_follow_active_workspace(monkeypatch):
     assert isinstance(ops, NodeFileOperations)
     assert ops.node_id == "dev-win01"
     assert ops.cwd == "C:/workspace/project/"
+
+
+def test_v4a_patch_checks_each_edited_file_against_its_old_text(monkeypatch):
+    files = {"C:\\work\\a.cs": "old", "C:\\work\\b.cs": "new file"}
+
+    def fake_patch(_node_id, _patch, base_dir):
+        files["C:\\work\\a.cs"] = "edited"
+        return {"payload": {"success": True, "files_modified": ["a.cs", "x.cs -> y.cs"], "files_created": ["b.cs"]}}
+
+    monkeypatch.setattr(node_file_operations, "node_invoke", lambda _node, _command, params: json.dumps(
+        {"ok": True, "payload": {"content": files[params["path"]]}}))
+    monkeypatch.setattr(node_file_operations.node_lib, "node_patch_v4a", fake_patch)
+    monkeypatch.setattr(node_file_operations.node_lib, "node_lsp_lint",
+                        lambda _node, path, content, baseline: f"{path}: {baseline} -> {content}")
+
+    result = NodeFileOperations("dev-win01", "C:\\work").patch_v4a(
+        "*** Begin Patch\n*** Update File: a.cs\n@@\n-old\n+edited\n*** Add File: b.cs\n+new file\n*** End Patch")
+    assert result.lsp_diagnostics == "C:\\work\\a.cs: old -> edited\n\nC:\\work\\b.cs: None -> new file"

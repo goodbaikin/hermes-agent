@@ -6,10 +6,10 @@ import difflib
 import ntpath
 import os
 import posixpath
+import re
 from collections import Counter
 from typing import Any, Optional
 
-from agent.lsp.remote_client import format_diagnostics
 from tools import node_lib
 from tools.builtin.files.operations import FileOperations
 from tools.builtin.files.models import (
@@ -129,13 +129,12 @@ class NodeFileOperations(FileOperations):
         if payload.get("error"):
             return WriteResult(error=str(payload["error"]))
 
-        diagnostics = node_lib.node_lsp_lint(
-            self.node_id, path, content, workspace_root=self.cwd
-        )
         return WriteResult(
             bytes_written=int(payload.get("bytesWritten", 0) or 0),
             dirs_created=bool(payload.get("dirsCreated", False)),
-            lsp_diagnostics=format_diagnostics(diagnostics, path) or None,
+            lsp_diagnostics=node_lib.node_lsp_lint(
+                self.node_id, path, content, previous_content if "content" in previous else None
+            ),
         )
 
     def patch_replace(
@@ -189,6 +188,8 @@ class NodeFileOperations(FileOperations):
         )
 
     def patch_v4a(self, patch_content: str) -> PatchResult:
+        before = {path: self.read_file_raw(path).content
+                  for path in re.findall(r"^\*\*\* Update File: *(.+?)\s*$", patch_content, re.MULTILINE)}
         try:
             result = node_lib.node_patch_v4a(
                 self.node_id, patch_content, base_dir=self.cwd
@@ -198,12 +199,17 @@ class NodeFileOperations(FileOperations):
             return PatchResult(error=str(exc))
         if payload.get("error"):
             return PatchResult(error=str(payload["error"]))
+        edited = [path for path in (*payload.get("files_modified", []), *payload.get("files_created", []))
+                  if " -> " not in path]  # a move changes no content
+        notes = [node_lib.node_lsp_lint(self.node_id, self._resolve(path), self.read_file_raw(path).content,
+                                        before.get(path)) for path in edited]
         return PatchResult(
             success=bool(payload.get("success", True)),
             diff=str(payload.get("diff", "")),
             files_modified=list(payload.get("files_modified", [])),
             files_created=list(payload.get("files_created", [])),
             files_deleted=list(payload.get("files_deleted", [])),
+            lsp_diagnostics="\n\n".join(filter(None, notes)) or None,
         )
 
     def entry_write_denied(self, path: str, verb: str) -> Optional[str]:

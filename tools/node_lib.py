@@ -7,8 +7,12 @@ Provides read/write/patch/exec/list functions that work with both remote nodes
 
 import base64
 import json
+import ntpath
+import os
 from typing import Any, Optional
 
+from agent.lsp.reporter import report_for_file
+from agent.workspace_manager import get_node_workdir
 from tools.node_invoke import node_invoke
 
 
@@ -31,97 +35,56 @@ def _parse_result(result_str: str) -> dict[str, Any]:
     return result
 
 
-def node_read(node_id: str, path: str, offset: int = 1, limit: int | None = None) -> str:
-    """Read a file from a node (text). Supports pagination via offset/limit."""
-    # Expand ~ to home directory
+def _node_path(node_id: str, path: str) -> str:
+    """Absolute path on the node: ``~`` expanded, a relative path placed in the node's workspace."""
     if path.startswith("~"):
-        import os
-        path = os.path.expanduser(path)
-    elif not path.startswith("/") and not path.startswith("C:"):
-        # Resolve relative path using workspace config
-        if node_id == "local":
-            import os
-            path = os.path.abspath(path)
-        else:
-            from agent.workspace_manager import get_node_workdir
-            workdir = get_node_workdir(node_id)
-            if workdir:
-                # Ensure trailing slash for concatenation
-                prefix = workdir if workdir.endswith("/") else workdir + "/"
-                path = prefix + path
-            else:
-                # Fallback for remote Windows nodes
-                if node_id.startswith("dev-win") or node_id.startswith("win-"):
-                    path = f"C:/Users/goodb/workspace/{path}"
-                else:
-                    path = f"/home/node/workspace/{path}"
-    
-    params = {"path": path, "encoding": "utf-8"}
+        return os.path.expanduser(path)
+    if path.startswith("/") or ntpath.splitdrive(path)[0]:
+        return path
+    if node_id == "local":
+        return os.path.abspath(path)
+    workdir = get_node_workdir(node_id)
+    if not workdir:  # fallback for nodes without a workspace entry
+        workdir = "C:/Users/goodb/workspace" if node_id.startswith(("dev-win", "win-")) else "/home/node/workspace"
+    return f"{workdir.removesuffix('/')}/{path}"
+
+
+def _read_text(node_id: str, path: str, offset: int = 1, limit: int | None = None) -> tuple[str, bool]:
+    """Text with LF line endings, and whether the file on the node uses CRLF."""
+    params: dict[str, Any] = {"path": _node_path(node_id, path), "encoding": "utf-8"}
     if offset is not None:
         params["offset"] = offset
     if limit is not None:
         params["limit"] = limit
-    
-    result_str = node_invoke(node_id, "file.read", params)
-    result = _parse_result(result_str)
-    
-    payload = result["payload"]
+    payload = _parse_result(node_invoke(node_id, "file.read", params))["payload"]
     if payload.get("binary") or payload.get("encoding") == "base64":
-        raw = base64.b64decode(payload["content"])
-        return raw.decode("utf-8-sig")  # BOM auto-remove
-    return payload.get("content", "")
+        return base64.b64decode(payload["content"]).decode("utf-8-sig"), False  # BOM auto-remove
+    return payload.get("content", ""), payload.get("lineEnding") == "crlf"
+
+
+def node_read(node_id: str, path: str, offset: int = 1, limit: int | None = None) -> str:
+    """Read a file from a node (text). Supports pagination via offset/limit."""
+    return _read_text(node_id, path, offset, limit)[0]
 
 
 def node_write(node_id: str, path: str, content: str) -> dict[str, Any]:
     """Write a file to a node (text)."""
-    # Expand ~ to home directory
-    if path.startswith("~"):
-        import os
-        path = os.path.expanduser(path)
-    elif not path.startswith("/") and not path.startswith("C:"):
-        # Resolve relative path using workspace config
-        if node_id == "local":
-            import os
-            path = os.path.abspath(path)
-        else:
-            from agent.workspace_manager import get_node_workdir
-            workdir = get_node_workdir(node_id)
-            if workdir:
-                prefix = workdir if workdir.endswith("/") else workdir + "/"
-                path = prefix + path
-            else:
-                if node_id.startswith("dev-win") or node_id.startswith("win-"):
-                    path = f"C:/Users/goodb/workspace/{path}"
-                else:
-                    path = f"/home/node/workspace/{path}"
-    
-    content_b64 = base64.b64encode(content.encode("utf-8")).decode()
-    result_str = node_invoke(node_id, "file.write", {
-        "path": path,
-        "content": content_b64,
-    })
-    return _parse_result(result_str)
+    return _parse_result(node_invoke(node_id, "file.write", {
+        "path": _node_path(node_id, path),
+        "content": base64.b64encode(content.encode("utf-8")).decode(),
+    }))
 
 
 def node_patch(node_id: str, path: str, changes: list[dict[str, Any]]) -> dict[str, Any]:
-    """Apply content-based patches to a file on a node."""
-    text = node_read(node_id, path)
-    
+    """Apply content-based patches to a file on a node, keeping its line endings."""
+    text, crlf = _read_text(node_id, path)
     for change in changes:
-        old = change["old"]
-        new = change["new"]
-        
-        if isinstance(old, list):
-            old = "\n".join(old)
-        if isinstance(new, list):
-            new = "\n".join(new)
-        
+        old, new = (("\n".join(part) if isinstance(part, list) else part).replace("\r\n", "\n")
+                    for part in (change["old"], change["new"]))
         if old not in text:
             raise ValueError(f"Patch target not found: {old[:100]}...")
-        
         text = text.replace(old, new, 1)
-    
-    return node_write(node_id, path, text)
+    return node_write(node_id, path, text.replace("\n", "\r\n") if crlf else text)
 
 
 def node_patch_v4a(node_id: str, patch: str, base_dir: str | None = None) -> dict[str, Any]:
@@ -133,48 +96,34 @@ def node_patch_v4a(node_id: str, patch: str, base_dir: str | None = None) -> dic
     return _parse_result(result_str)
 
 
-def node_lsp_lint(node_id: str, path: str, content: str, workspace_root: str | None = None) -> list[dict[str, Any]]:
-    """Run LSP diagnostics on a file after write/patch.
+_LSP_LANGUAGES = {
+    ".cs": "csharp", ".py": "python", ".pyi": "python", ".rs": "rust", ".go": "go",
+    ".ts": "typescript", ".mts": "typescript", ".cts": "typescript", ".tsx": "typescriptreact",
+    ".js": "javascript", ".mjs": "javascript", ".cjs": "javascript", ".jsx": "javascriptreact",
+}
 
-    Returns a list of diagnostic dicts, or empty list if LSP is unavailable.
+
+def node_lsp_lint(node_id: str, path: str, content: str, baseline: str | None = None) -> str | None:
+    """Text for the tool result: the errors an edit introduced, or why the node could not check it.
+
+    ``baseline`` is the text before the edit (None = new file).  None is returned only for a clean
+    edit or a file type no language server covers.
     """
-    # Map file extension to LSP language identifier
-    import os
-    ext = os.path.splitext(path)[1].lower()
-    lang_map = {
-        '.cs': 'csharp',
-        '.py': 'python',
-        '.ts': 'typescript',
-        '.js': 'javascript',
-        '.rs': 'rust',
-        '.go': 'go',
-    }
-    lang = lang_map.get(ext)
-    if not lang:
-        return []
-
-    if workspace_root is None:
-        # Derive workspace root from file path (parent directory)
-        workspace_root = str(os.path.dirname(path) or ".")
-
+    language = _LSP_LANGUAGES.get(os.path.splitext(path)[1].lower())
+    if language is None:
+        return None
     try:
-        result_str = node_invoke(node_id, "lsp", {
-            "action": "lint_after_write",
-            "language": lang,
-            "file_path": path,
-            "workspace_root": workspace_root,
-            "content": content,
-            "delta": True,
-        }, timeout_ms=60000)
-        result = json.loads(result_str)
-        if not result.get("ok"):
-            return []
-        payload = result.get("payload", {})
-        if isinstance(payload, dict):
-            return payload.get("diagnostics", [])
-        return []
-    except Exception:
-        return []
+        payload = _parse_result(node_invoke(node_id, "lsp", {
+            "action": "lint_after_write", "language": language, "file_path": path,
+            "content": content, "baseline": baseline,
+        }, timeout_ms=60000))["payload"]
+        error = payload.get("error")
+    except (RuntimeError, ValueError) as exc:  # node offline, command refused, malformed reply
+        error = str(exc)
+    if error:
+        return f"LSP check did not run, so errors in this edit are unknown: {error}"
+    block = report_for_file(path, payload.get("diagnostics", []))
+    return f"LSP diagnostics introduced by this edit:\n{block}" if block else None
 
 
 def _timeout_seconds_to_ms(timeout: float | str | None) -> int:
