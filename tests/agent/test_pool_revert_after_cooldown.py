@@ -131,6 +131,8 @@ def test_revert_never_swaps_back_onto_a_login_another_process_removed(monkeypatc
 
     from hermes_constants import get_hermes_home
 
+    monkeypatch.setattr("agent.anthropic_credentials.read_claude_code_credentials", lambda: None)  # this machine's login
+
     def _row(entry_id, label, priority, token):
         return {"id": entry_id, "label": label, "auth_type": "api_key", "priority": priority,
                 "access_token": token, "base_url": _BASE, "source": "manual"}

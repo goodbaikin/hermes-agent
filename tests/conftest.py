@@ -85,6 +85,21 @@ from hermes_constants import _get_platform_default_hermes_home
 _NATIVE_HERMES_PARENT = _get_platform_default_hermes_home().parent
 
 
+def _keep_checkout_dotenv_out() -> None:
+    """Importing cli, run_agent or the gateway loads ``<checkout>/.env``: a developer's keys and settings
+    would decide test results. CI has no such file. Other project files a test names load as usual."""
+    from hermes_cli import env_loader
+
+    load = env_loader.load_hermes_dotenv
+
+    def without_checkout_env(*, project_env=None, **kwargs):
+        if project_env is not None and Path(project_env).resolve() == (PROJECT_ROOT / ".env").resolve():
+            project_env = None
+        return load(project_env=project_env, **kwargs)
+
+    env_loader.load_hermes_dotenv = without_checkout_env
+
+
 def _hermes_home_points_at_production(value: str) -> bool:
     """True when a pre-set HERMES_HOME resolves to the real production root.
 
@@ -170,6 +185,8 @@ if _hermes_home_points_at_production(os.environ.get("HERMES_HOME", "")):
     # sandbox in the env and must not register it as a guarded "real" root.
     os.environ["HERMES_TEST_SANDBOX_HOME"] = _SESSION_HERMES_HOME
     atexit.register(shutil.rmtree, _SESSION_HERMES_HOME, True)
+
+_keep_checkout_dotenv_out()
 
 # PYTHONPYCACHEPREFIX is a bytecode-mirror escape hatch: when set (the
 # bundled desktop app exports it as %LOCALAPPDATA%\hermes\pycache),

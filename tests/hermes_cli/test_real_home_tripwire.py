@@ -242,6 +242,18 @@ def test_pinned_uv_on_path_is_tooling_but_a_developers_own_is_not(tmp_path, monk
     assert _pinned_uv_dirs() == set()
 
 
+def test_the_checkouts_own_dotenv_never_reaches_a_test(tmp_path, monkeypatch):
+    from hermes_cli import env_loader
+
+    named = tmp_path / ".env"
+    named.write_text("HERMES_TRIPWIRE_PROBE=1\n", encoding="utf-8")
+    monkeypatch.delenv("HERMES_TRIPWIRE_PROBE", raising=False)
+    home = tmp_path / "home"
+    assert PROJECT_ROOT / ".env" not in env_loader.load_hermes_dotenv(hermes_home=home, project_env=PROJECT_ROOT / ".env")
+    assert named in env_loader.load_hermes_dotenv(hermes_home=home, project_env=named)
+    monkeypatch.delenv("HERMES_TRIPWIRE_PROBE")
+
+
 def test_this_checkout_uses_the_tests_own_tool_store():
     """Never the store of the real home a default install's checkout sits in."""
     from hermes_constants import get_default_hermes_root
@@ -250,7 +262,7 @@ def test_this_checkout_uses_the_tests_own_tool_store():
     assert store_root(PROJECT_ROOT) == get_default_hermes_root() / "tools"
 
 
-@pytest.mark.parametrize("kind", ["environments", "test-environment"])
+@pytest.mark.parametrize("kind", ["environments", "test-environment", "test-environments"])
 def test_pm_generation_dir_around_the_running_venv_is_the_interpreter(tmp_path, kind):
     """scripts/run_tests.sh runs ``<home>/installs/<key>/<kind>/<gen>/venv`` with HOME pointed at the
     run's fake home, so that venv sits under the guarded root. `hermes update` probes

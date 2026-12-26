@@ -126,6 +126,7 @@ def test_a_lane_is_labelled_with_the_checkout_its_command_ended_in(tmp_path, mon
     monkeypatch.setattr("agent.subagents.config._load_config", lambda: {"max_spawn_depth": 2})
     repo, lane = tmp_path / "z-main", tmp_path / "a-lane"  # the lane sorts BEFORE the checkout it left
     _repo_with_lane(repo, lane, "feat/a")
+    monkeypatch.chdir(repo)  # the command guard also reads ``../a-lane`` from this process's directory
     db = open_persistence(profile_scope(home=tmp_path / "hermes"))
     parent = AIAgent(session_id="parent", persistence=db, **_agent_kwargs(["terminal"]))
     child = None
