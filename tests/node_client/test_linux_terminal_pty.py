@@ -90,6 +90,31 @@ async def test_linux_pty_reader_drains_fast_command_output_after_exit(tmp_path, 
     assert "FAST_OUTPUT_MARKER" in output
 
 
+@pytest.mark.asyncio
+async def test_open_expands_home_in_cwd(tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path))
+    proxy_id = "pytest-home-cwd"
+    result = await client._terminal_open(proxy_id, {"shell": "bash", "cwd": "~/"})
+    try:
+        assert result["ok"] is True, result
+        pid = client.TERMINAL_SESSIONS[proxy_id]["proc"].pid
+        assert os.path.samefile(f"/proc/{pid}/cwd", tmp_path)
+    finally:
+        await client._terminal_close(proxy_id)
+
+
+@pytest.mark.asyncio
+async def test_failed_open_is_reported_as_failed_invoke(tmp_path):
+    ws = FakeWebSocket()
+    params = {"proxyId": "pytest-bad-cwd", "action": "open", "cwd": str(tmp_path / "missing")}
+    await client.handle_invoke(
+        ws, {"id": "r1", "command": "terminal.stream", "paramsJSON": json.dumps(params)}
+    )
+    reply = ws.messages[-1]["payload"]
+    assert reply["ok"] is False
+    assert "missing" in reply["error"]["message"]
+
+
 def test_linux_pty_reader_does_not_use_cancellable_blocking_executor():
     source = client._read_terminal_output_pty.__code__.co_names
     assert "run_in_executor" not in source
