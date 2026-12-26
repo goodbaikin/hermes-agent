@@ -51,7 +51,7 @@ from agent.tool_guardrails import (
 from hermes_cli.config import DEFAULT_CONFIG, cfg_get
 from hermes_cli.route_identity import normalize_route_base_url, provider_bound_base_url
 from hermes_cli.timeouts import get_provider_request_timeout
-from hermes_constants import get_hermes_home
+from hermes_constants import get_hermes_home, get_hermes_home_override
 from session_rules.session_ids import new_session_id
 from utils import base_url_host_matches, is_truthy_value
 
@@ -76,12 +76,11 @@ def _workspace_from_config(config: dict[str, Any]) -> Optional[str]:
 
 def _load_yaml_config(path: Path) -> dict[str, Any]:
     try:
-        from hermes_cli.config_backend import config_exists, read_config_doc
+        from agent.workspace_context import read_workspace_config
 
-        if config_exists(path):
-            data = read_config_doc(path) or {}
-            if isinstance(data, dict):
-                return data
+        data = read_workspace_config(path)
+        if isinstance(data, dict):
+            return data
     except Exception:
         pass
     return {}
@@ -2166,7 +2165,7 @@ def init_agent(
     profile = _resolve_active_profile(profile)
     agent.profile = profile
     agent._profile_name = None if profile == "default" else profile
-    agent._hermes_home = str(get_hermes_home())
+    agent._hermes_home = get_hermes_home_override()  # None: built for the process home
     agent._workspace = _resolve_active_workspace(workspace, profile)
     agent.session_cwd = cwd or None
     # Shared iteration budget: parent creates, children inherit.

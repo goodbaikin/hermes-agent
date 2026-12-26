@@ -87,7 +87,7 @@ class TurnFacadeMixin:
         from agent.interrupt_scope import track_in_interrupt_scope
         from agent.turn_facade_lease import admit_durable_turn_lease, carry_unadmitted_user_message
         from agent.workspace_context import reset_workspace, set_workspace
-        from hermes_constants import reset_hermes_home_override, set_hermes_home_override
+        from hermes_constants import get_hermes_home_override, reset_hermes_home_override, set_hermes_home_override
         from hermes_cli.observability.relay_shared_metrics import finish_task_run, start_task_run
         from tools.connectors.data_use import bind_session_data_use
 
@@ -112,7 +112,8 @@ class TurnFacadeMixin:
         token = affinity_token = acct_token = None
         task_started = task_finished = False
         relay_outcome = "failed"
-        home = getattr(self, "_hermes_home", None)
+        # A thread that lost the profile scope runs under the one the agent was built in; a bound scope stands.
+        home = getattr(self, "_hermes_home", None) if get_hermes_home_override() is None else None
         home_token = set_hermes_home_override(home) if home else None
         workspace_token = set_workspace(getattr(self, "_workspace", None))
 
