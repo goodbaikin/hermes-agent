@@ -138,7 +138,8 @@ class TestProviderModelsSWR:
         # account-scoped catalog is still authoritative for the same principal.
         write_auth(jwt("account-a", "user-a", "rotated"), 12, 2_000_000_000)
         with patch.object(mod, "_spawn_swr_refresh") as spawn:
-            assert mod.cached_provider_model_ids("openai-codex", non_blocking=True) == astra_models
+            # The base ID has the extended window here, so pickers drop a cached alias.
+            assert mod.cached_provider_model_ids("openai-codex", non_blocking=True) == ["gpt-6-astra"]
         spawn.assert_not_called()
 
         # Either principal component changing means a different entitlement boundary.

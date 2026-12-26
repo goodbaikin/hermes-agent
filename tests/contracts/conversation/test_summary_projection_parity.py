@@ -32,7 +32,7 @@ def test_summary_and_listing_share_projected_records_and_previews(backend, scope
     else:
         assert set(by_id) == {"tip"}
         assert by_id["tip"].session.started_at == root.started_at
-        assert by_id["tip"].session.parent_session_id is None
+        assert by_id["tip"].session.parent_session_id == "root"  # the tip's own parent, in this fork
         assert by_id["tip"].lineage_root_id == "root"
     direct = store_a.sessions.summary("tip")
     assert direct.session == tip and direct.preview == "preview"

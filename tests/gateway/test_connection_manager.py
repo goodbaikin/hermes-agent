@@ -171,6 +171,8 @@ class TestSessionConnectionAgentRun:
         conn = SessionConnection("sess_failed")
 
         class FakeDB:
+            persistence = None
+
             def get_messages_as_conversation(self, session_id):
                 return []
 

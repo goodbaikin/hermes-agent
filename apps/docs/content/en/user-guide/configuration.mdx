@@ -1642,6 +1642,8 @@ agent:
 
 The evidence that feeds this guard (which test/lint/build commands ran, which files were edited since) lives in `~/.hermes/verification_evidence.db`. That ledger is only written or created while the guard is enabled; with `verify_on_stop: false` nothing is recorded and an existing file can be deleted freely.
 
+`agent.work_receipts: true` keeps a machine-readable receipt of each turn in the session database: the files it changed, edits that failed, and the state of their verification. It is off by default, reads the same ledger, and never runs a check, adds a model call or holds back an answer.
+
 For a user/plugin policy gate at the same point — keep the agent going with your own checks — see the [`pre_verify` hook](./features/hooks.md#pre_verify).
 
 ## Standing Goals (`/goal`)

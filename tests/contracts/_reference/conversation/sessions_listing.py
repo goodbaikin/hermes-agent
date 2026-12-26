@@ -271,13 +271,15 @@ class SessionListingMixin:
 
     @staticmethod
     def _projected(root: SessionRecord, tip: SessionRecord) -> SessionRecord:
-        """A compression root carrying its tip's surfaced fields; the root keeps its ``started_at`` (stable ordering) and its accounting."""
+        """A compression root carrying its tip's surfaced fields; the root keeps its ``started_at`` (stable ordering) and its accounting, except (in this fork) the token counts;
+        source, user and parent are the tip's too."""
         return dataclasses.replace(
             root,
             session_id=tip.session_id, ended_at=tip.ended_at, end_reason=tip.end_reason, message_count=tip.message_count,
             tool_call_count=tip.tool_call_count, title=tip.title if tip.title is not None else root.title, model=tip.model,
             system_prompt=tip.system_prompt, cwd=tip.cwd, git_branch=tip.git_branch, git_repo_root=tip.git_repo_root,
-            transcript_revision=tip.transcript_revision,
+            transcript_revision=tip.transcript_revision, input_tokens=tip.input_tokens, output_tokens=tip.output_tokens,
+            source=tip.source, user_id=tip.user_id, parent_session_id=tip.parent_session_id,
         )
 
     def _entry(

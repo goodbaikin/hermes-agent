@@ -161,11 +161,12 @@ def test_compression_root_projects_to_tip_with_lineage_root(backend, scope_a):
     assert projected.session.session_id == SessionId("tip-1")
     assert projected.lineage_root_id == SessionId("root-1") and projected.continuation_kind == "compression"
     assert projected.lineage_ids == (SessionId("root-1"), SessionId("tip-1"))
-    # The hybrid row: transcript counters, recency and the prompt are the tip's; the usage accumulators stay the root row's.
+    # The hybrid row: transcript counters, recency, the prompt and (in this fork, for the Web UI's context gauge)
+    # the token counts are the tip's; calls and cost stay the root row's.
     row = projected.session
     assert row.message_count == 2 and row.system_prompt == "tip prompt"
     assert projected.last_active == _at(6)
-    assert (row.input_tokens, row.api_call_count, row.estimated_cost_usd) == (900, 9, pytest.approx(0.9))
+    assert (row.input_tokens, row.api_call_count, row.estimated_cost_usd) == (10, 9, pytest.approx(0.9))
     # The single-session read never projects.
     root = store_a.sessions.summary(SessionId("root-1"))
     tip = store_a.sessions.summary(SessionId("tip-1"))

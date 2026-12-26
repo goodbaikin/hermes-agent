@@ -10,6 +10,8 @@ from api_server.handlers.session_chat import handle_session_chat
 
 
 class _LineageDB:
+    persistence = None
+
     def __init__(self, cwd=""):
         self.history_requests = []
         self.ensure_requests = []
@@ -38,6 +40,9 @@ class _LineageDB:
                 "model": "old-model",
             }
         return None
+
+    def get_messages(self, session_id):
+        return []
 
     def ensure_session(self, session_id, source):
         self.ensure_requests.append((session_id, source))
