@@ -3,6 +3,8 @@ import threading
 from concurrent.futures import ThreadPoolExecutor
 from unittest.mock import patch
 
+import pytest
+
 from agent import workspace_router
 from agent.workspace import Workspace
 from agent.workspace_manager import WorkspaceManager
@@ -421,6 +423,37 @@ def test_node_environment_advances_background_output_offsets(monkeypatch):
     assert calls[1][2]["stdout_offset"] == 0
     assert calls[2][2]["stdout_offset"] == 3
     assert "proc-1" not in env._background_ids
+
+
+def test_node_background_poll_outlives_a_dropped_connection(monkeypatch):
+    from terminal_backends import node
+    from tools import node_lib
+
+    replies = iter([
+        {"processId": "remote-1"},
+        RuntimeError("Node operation failed: Node main not connected"),
+        {"running": True, "stdout": "one"},
+        RuntimeError("Node operation failed: Background process not found: remote-1"),
+        RuntimeError("Node operation failed: Node main not connected"),
+    ])
+
+    def fake_background(*_args, **_kwargs):
+        reply = next(replies)
+        if isinstance(reply, Exception):
+            raise reply
+        return reply
+
+    monkeypatch.setattr(node_lib, "node_background", fake_background)
+    env = node.NodeEnvironment(node_id="main", cwd="", timeout=30)
+    env.start_background("proc-1", "build")
+
+    assert env.poll_background("proc-1") == {"running": True}
+    assert env.poll_background("proc-1")["stdout"] == "one"
+    with pytest.raises(RuntimeError, match="process not found"):
+        env.poll_background("proc-1")
+    monkeypatch.setattr(node, "POLL_RETRY_SECONDS", -1)
+    with pytest.raises(RuntimeError, match="not connected"):
+        env.poll_background("proc-1")
 
 
 def test_common_backend_tools_bypass_legacy_workspace_router(monkeypatch):

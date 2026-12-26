@@ -14,6 +14,7 @@ from typing import Any, Optional
 from agent.lsp.projects import configured_projects, project_settings
 from agent.lsp.reporter import report_for_file
 from agent.workspace_manager import get_node_workdir
+from approval.context import get_current_session_key
 from tools.node_invoke import node_invoke
 
 
@@ -177,6 +178,25 @@ def node_exec(node_id: str, cmd: str, timeout: int = 300, cwd: Optional[str] = N
         }
     
     return result
+
+
+def node_exec_background(node_id: str, cmd: str, task_id: Optional[str] = None) -> str:
+    """Start a command on a node as a tracked background process that reports back when it exits."""
+    if node_id == "local":
+        raise ValueError("background applies to remote nodes; use terminal(background=true) on this machine")
+    from terminal_backends.node import NodeEnvironment  # health: allow PLC0415 -- breaks circular import with terminal_backends.node
+    from tools.terminal_tool_background import spawn_background_process  # health: allow PLC0415 -- same cycle, via the terminal backends
+
+    task_key = f"{task_id or 'default'}:node:{node_id}"
+    return spawn_background_process(
+        # Like a foreground node_exec, the command gets none of this profile's variables (they hold secrets).
+        command=cmd, env=NodeEnvironment(node_id=node_id, cwd="", timeout=300, pass_env=False), env_type="node",
+        effective_task_id=task_key, task_id=task_id,
+        session_key=get_current_session_key(default="") or (task_id or ""),
+        # Its own key: the conversation's recorded cwd is a path on this machine, not on the node.
+        cwd_key=task_key, workdir=None, cwd="", effective_pty=False, notify_on_complete=True,
+        watch_patterns=None, approval_note=None, pty_disabled_reason=None,
+    )
 
 
 def node_background(
@@ -504,12 +524,21 @@ try:
                 "properties": {
                     "node_id": {"type": "string", "description": "Node ID ('local' for this machine)"},
                     "cmd": {"type": "string", "description": "Command to execute"},
-                    "timeout": {"type": "integer", "description": "Timeout in seconds", "default": 300},
+                    "timeout": {"type": "integer", "description": "Timeout in seconds (max 600)", "default": 300},
+                    "background": {
+                        "type": "boolean",
+                        "description": "Remote nodes: return a session_id at once and be notified when the command "
+                                       "exits. Use it for builds, downloads and anything over a few minutes instead "
+                                       "of sleeping and checking. No timeout applies.",
+                        "default": False,
+                    },
                 },
                 "required": ["node_id", "cmd"],
             },
         },
-        handler=lambda args, **kw: node_exec(
+        handler=lambda args, **kw: node_exec_background(
+            args.get("node_id", ""), args.get("cmd", ""), task_id=kw.get("task_id"),
+        ) if args.get("background") else node_exec(
             node_id=args.get("node_id", ""),
             cmd=args.get("cmd", ""),
             timeout=args.get("timeout", 300),

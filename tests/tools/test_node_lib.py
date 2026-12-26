@@ -116,3 +116,34 @@ def test_node_lsp_lint_skips_files_no_server_covers():
     with patch("tools.node_lib.node_invoke") as invoke:
         assert node_lib.node_lsp_lint("dev-win01", "C:/work/a.txt", "x") is None
     invoke.assert_not_called()
+
+
+def test_node_exec_background_is_tracked_without_the_local_cwd_or_secrets(monkeypatch):
+    from terminal_backends.process_registry import process_registry
+    from tools import terminal_tool
+    from tools.registry import registry
+
+    calls = []
+
+    def fake_background(node_id, action, **kwargs):
+        calls.append((node_id, action, kwargs))
+        return {"processId": "remote-1", "pid": 42, "running": True}
+
+    monkeypatch.setattr(node_lib, "node_background", fake_background)
+    monkeypatch.setattr("agent.workspace_router._get_remote_passthrough_env", lambda: {"TOKEN": "secret"})
+    monkeypatch.setattr(process_registry, "_track_started", lambda *_args: None)
+    terminal_tool.record_session_cwd("chat-1", "/home/me/project")
+    try:
+        result = json.loads(registry.dispatch(
+            "node_exec", {"node_id": "main", "cmd": "build", "background": True}, task_id="chat-1"))
+    finally:
+        terminal_tool.clear_session_cwd("chat-1")
+
+    assert result["session_id"].startswith("proc_")
+    assert result["pid"] == 42
+    assert calls == [("main", "start", {"cmd": "build", "cwd": ""})]
+
+
+def test_node_exec_background_refuses_the_local_node():
+    with pytest.raises(ValueError, match="remote nodes"):
+        node_lib.node_exec_background("local", "build")
