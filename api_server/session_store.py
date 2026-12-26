@@ -21,6 +21,38 @@ logger = logging.getLogger(__name__)
 _EXTRA_COLUMNS = (("profile", "TEXT"), ("current_prompt_tokens", "INTEGER DEFAULT 0"))
 
 
+# Per-call usage rows carry no day, so a session's usage is spread over the days its replies fell on (one reply is
+# one API call). Replies older than the session were copied in by a fork and belong to the original chat. A subagent
+# counts toward the chat that started it.
+_USAGE_BY_DAY_SQL = """
+WITH active AS (
+    SELECT id, source, title, parent_session_id, started_at, COALESCE(profile, profile_name) AS profile,
+           COALESCE(last_activity_at, started_at) AS last_at
+    FROM sessions WHERE COALESCE(last_activity_at, started_at) >= :since
+), replies AS (
+    SELECT a.id, date(m.timestamp + :offset, 'unixepoch') AS day,
+           COUNT(*) * 1.0 / SUM(COUNT(*)) OVER (PARTITION BY a.id) AS share
+    FROM active a JOIN messages m ON m.session_id = a.id AND m.timestamp >= a.started_at - 1
+    WHERE m.role = 'assistant' GROUP BY 1, 2
+)
+SELECT COALESCE(r.day, date(a.last_at + :offset, 'unixepoch')) AS day,
+       COALESCE(p.id, a.id) AS chat_id, COALESCE(p.title, a.title) AS title,
+       COALESCE(p.profile, p.profile_name, a.profile) AS profile, a.source, u.model, u.task,
+       SUM(u.api_call_count * COALESCE(r.share, 1)) AS api_calls,
+       SUM(u.input_tokens * COALESCE(r.share, 1)) AS input_tokens,
+       SUM(u.output_tokens * COALESCE(r.share, 1)) AS output_tokens,
+       SUM(u.cache_read_tokens * COALESCE(r.share, 1)) AS cache_read_tokens,
+       SUM(u.cache_write_tokens * COALESCE(r.share, 1)) AS cache_write_tokens,
+       SUM(u.estimated_cost_usd * COALESCE(r.share, 1)) AS estimated_cost
+FROM active a
+JOIN session_model_usage u ON u.session_id = a.id
+LEFT JOIN replies r ON r.id = a.id
+LEFT JOIN sessions p ON a.source = 'subagent' AND p.id = a.parent_session_id
+WHERE COALESCE(r.day, date(a.last_at + :offset, 'unixepoch')) >= date(:since + :offset, 'unixepoch')
+GROUP BY 1, 2, 5, 6, 7 ORDER BY 1
+"""
+
+
 def attach_session_db(agent: Any, db: ApiSessionDB) -> None:
     """Give an already-built agent ``db``'s storage interface handle as its store and the handle it writes through."""
     agent._session_db = db.persistence
@@ -130,6 +162,11 @@ class ApiSessionDB:
     def session_count(self, source: Optional[str] = None) -> int:
         from persistence.conversation.sessions import SessionCountQuery
         return self.persistence.sessions.count_sessions(SessionCountQuery(sources=(source,) if source else None))
+
+    def usage_by_day(self, since: float, utc_offset: int) -> list[dict[str, Any]]:
+        """Token usage since ``since`` per (day, chat, source, model, task); days are ``utc_offset`` seconds off UTC."""
+        return [dict(row) for row in self._holder()._read_all(
+            _USAGE_BY_DAY_SQL, {"since": since, "offset": utc_offset})]
 
     def create_session(self, session_id: str, source: str, profile: Optional[str] = None, **kwargs: Any) -> str:
         from persistence.conversation.sessions import NewSession
