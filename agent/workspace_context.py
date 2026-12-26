@@ -29,10 +29,19 @@ def reset_workspace(token):
     _workspace_ctx.reset(token)
 
 
+def read_workspace_config(path: Path) -> Optional[dict]:
+    """The config at *path* (None when absent); a worker with a frozen config never opens the file."""
+    from agent.safe_worker_policy import worker_config_snapshot
+    from hermes_cli.config_backend import config_exists, read_config_doc
+
+    if (snapshot := worker_config_snapshot()) is not None:
+        return snapshot
+    return (read_config_doc(path) or {}) if config_exists(path) else None
+
+
 def workspace_replace_hint(profile: Optional[str]) -> str:
     """Describe a configured remote replacement workspace, if any."""
     try:
-        from hermes_cli.config_backend import config_exists, read_config_doc
         from hermes_cli.profiles import get_profile_dir
         from hermes_constants import get_hermes_home
 
@@ -40,9 +49,7 @@ def workspace_replace_hint(profile: Optional[str]) -> str:
             Path(get_profile_dir(profile)) / "config.yaml"
             if profile else Path(get_hermes_home()) / "config.yaml"
         )
-        if not config_exists(config_path):
-            return ""
-        config = read_config_doc(config_path) or {}
+        config = read_workspace_config(config_path) or {}
         if config.get("workspace_mode", "extend") != "replace":
             return ""
         workspace_name = config.get("active_workspace", "default")

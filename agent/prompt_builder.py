@@ -1348,6 +1348,12 @@ def build_skills_system_prompt(
     else:
         skills_dir = get_skills_dir()
     try:
+        # Every non-local root as (tier, dir) in the shared precedence order: trusted project dirs (cwd/trust
+        # are session-stable, so byte-stable), skills.create_dir, skills.external_dirs.
+        extra_roots = [(t, d) for t, d in get_skill_search_roots(skills_dir) if t != TIER_LOCAL]
+        if not skills_dir.exists() and not extra_roots:
+            return ""
+        # After the check above: loading the config creates an empty skills directory.
         from hermes_cli.config import load_config_readonly
         skills_config = load_config_readonly().get("skills") or {}
         catalog_mode = "discovery" if skills_config.get("catalog_mode") == "discovery" else "full"
@@ -1358,11 +1364,6 @@ def build_skills_system_prompt(
             if isinstance(categories, str):
                 categories = categories.split(",")
             compact_categories = frozenset(str(c).strip() for c in categories if str(c).strip())
-        # Every non-local root as (tier, dir) in the shared precedence order: trusted project dirs (cwd/trust
-        # are session-stable, so byte-stable), skills.create_dir, skills.external_dirs.
-        extra_roots = [(t, d) for t, d in get_skill_search_roots(skills_dir) if t != TIER_LOCAL]
-        if not skills_dir.exists() and not extra_roots:
-            return ""
         return _build_skills_system_prompt_inner(
             skills_dir, extra_roots, available_tools, available_toolsets, compact_categories, catalog_mode,
             include_gateway_guides)

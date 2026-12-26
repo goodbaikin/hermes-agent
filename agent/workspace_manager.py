@@ -10,7 +10,8 @@ from pathlib import Path
 from typing import Any, Optional
 
 from agent.workspace import Workspace
-from hermes_cli.config_backend import config_exists, config_version_or_none, read_config_doc
+from agent.workspace_context import read_workspace_config
+from hermes_cli.config_backend import config_version_or_none
 
 
 class WorkspaceManager:
@@ -67,9 +68,8 @@ class WorkspaceManager:
             from hermes_constants import get_hermes_home
 
             config_path = Path(get_hermes_home()) / "config.yaml"
-            if config_exists(config_path):
-                config = read_config_doc(config_path) or {}
-
+            config = read_workspace_config(config_path)
+            if config is not None:
                 workspaces = config.get("workspaces", {})
                 for name, data in workspaces.items():
                     self._workspaces[name] = Workspace.from_dict(name, data)
@@ -173,10 +173,7 @@ def get_profile_default_workspace() -> Optional[str]:
     try:
         from hermes_constants import get_hermes_home
 
-        config_path = Path(get_hermes_home()) / "config.yaml"
-        if config_exists(config_path):
-            config = read_config_doc(config_path) or {}
-            return config.get("active_workspace")
+        return (read_workspace_config(Path(get_hermes_home()) / "config.yaml") or {}).get("active_workspace")
     except Exception:
         pass
     return None
