@@ -100,11 +100,17 @@ def _capture_pythonpath_block():
 
 
 _PYTHONPATH_BLOCK = _capture_pythonpath_block()
+_CWD_ENTRY = None
 
 
 def _move_to_terminal_cwd(new_cwd):
-    global _PYTHONPATH_BLOCK
+    global _PYTHONPATH_BLOCK, _CWD_ENTRY
     os.chdir(new_cwd)
+    # Project modules import by name. Last, so a file there never shadows the standard library,
+    # hermes_tools or an installed package.
+    sys.path[:] = [entry for entry in sys.path if entry is not _CWD_ENTRY]
+    _CWD_ENTRY = os.getcwd()
+    sys.path.append(_CWD_ENTRY)
     if not _PYTHONPATH_BLOCK:
         return
     root = os.getcwd()

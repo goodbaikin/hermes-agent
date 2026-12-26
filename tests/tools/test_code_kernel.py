@@ -127,6 +127,25 @@ class TestSessionStatePersistence(unittest.TestCase):
                 shutdown_all_kernels()
                 clear_session_cwd("kernel-test")
 
+    def test_project_modules_import_from_the_terminal_cwd_without_shadowing(self):
+        from tools.terminal_tool import clear_session_cwd, record_session_cwd
+
+        with tempfile.TemporaryDirectory() as root:
+            for name in ("first", "second"):
+                Path(root, name).mkdir()
+                Path(root, name, f"only_{name}.py").write_text(f"VALUE = {name!r}\n", encoding="utf-8")
+                Path(root, name, "colorsys.py").write_text("SHADOW = True\n", encoding="utf-8")
+            try:
+                with _kernel_config(mode="project"):
+                    for name, other in (("first", "second"), ("second", "first")):
+                        record_session_cwd("kernel-test", str(Path(root, name)))
+                        result = _run(f"import sys, colorsys, only_{name} as m\n"
+                                      f"print(m.VALUE, hasattr(colorsys, 'SHADOW'), any(p.endswith('{other}') for p in sys.path))")
+                        self.assertEqual(result["output"].strip(), f"{name} False False", result)
+            finally:
+                shutdown_all_kernels()
+                clear_session_cwd("kernel-test")
+
     def test_python_cwd_persists_until_terminal_cwd_changes(self):
         """Python chdir persists across cells; a terminal cd overrides it without state loss."""
         from tools.terminal_tool import clear_session_cwd, record_session_cwd
