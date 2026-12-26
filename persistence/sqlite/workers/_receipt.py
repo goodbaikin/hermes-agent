@@ -193,6 +193,16 @@ def _worker_usage(holder, conn, session_id, payload, *, auxiliary=False):
     return {'value': None}
 
 
+def _worker_work_receipt(holder, conn, session_id, payload):
+    """The latest turn's work receipt (``agent.work_receipt``), under the key the in-process agent writes."""
+    if not isinstance(payload, dict) or set(payload) != {'receipt'}:
+        raise AuthorityRefusal('invalid_params')
+    if not isinstance(payload['receipt'], str):
+        raise AuthorityRefusal('invalid_params')
+    holder.set_meta(f'work_receipt:{session_id}', payload['receipt'], cursor=conn.cursor())
+    return {'value': None}
+
+
 def _worker_finish(holder, conn, session_id, payload):
     if payload:
         raise AuthorityRefusal('invalid_params')
@@ -232,6 +242,7 @@ def mutate_worker_execution(holder, *, epoch, execution_id, session_id, generati
         'session.prompt': worker_prompt,
         'session.sidecars': worker_sidecars,
         'session.tools': worker_tool_names,
+        'session.work_receipt': _worker_work_receipt,
         'session.tail_role': worker_tail_role,
         'session.row_role': worker_row_role,
         'transcript.append': _worker_append,

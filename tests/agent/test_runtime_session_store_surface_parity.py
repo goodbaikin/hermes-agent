@@ -55,6 +55,10 @@ def test_tail_reads_answer_like_the_owner(tmp_path):
             assert store.latest_conversation_role('s') == db.messages.latest_conversation_role('s') == 'user'
             for row_id in [*rows, 10**6]:  # another transcript's row is not this session's
                 assert store.get_message_role('s', row_id) == db.messages.message_role('s', row_id)
+            store.set_meta('work_receipt:s', '{"turn_id": "t"}')
+            assert db.state_meta.get('work_receipt:s') == '{"turn_id": "t"}'
+            with pytest.raises(ValueError):
+                store.set_meta('fts_storage_version', '9')
         finally:
             store.close()
     finally:

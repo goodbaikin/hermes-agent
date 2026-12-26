@@ -827,6 +827,14 @@ class RuntimeSessionStore(RuntimeSessionCompressionMixin, RuntimeSessionLifecycl
         self._session(session_id)
         self._apply('session.tools', {'tool_names': pin})
 
+    def set_meta(self, key, value):
+        """Only the session's own work receipt: a worker owns no other ``state_meta`` key."""
+        prefix, _, session_id = key.partition(':')
+        if prefix != 'work_receipt':
+            raise ValueError(f'a worker cannot write state_meta key {key!r}')
+        self._session(session_id)
+        self._apply('session.work_receipt', {'receipt': value})
+
     def record_tool_dispatch(self, session_id, tool_call_id, tool_name):
         """Commit, through the owner, that this call's handler is about to run; raises unless committed."""
         self._session(session_id)
