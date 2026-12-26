@@ -1,3 +1,4 @@
+import contextlib
 import re
 from typing import Any, Optional
 from aiohttp import web
@@ -44,6 +45,37 @@ def _check_job_id(request: web.Request) -> tuple:
     return job_id, None
 
 
+@contextlib.contextmanager
+def _job_scope(profile: Optional[str]):
+    """Bind one profile's cron store; no name keeps the server's own profile."""
+    if not profile:
+        yield
+        return
+    from cron.scheduler_provider import _profile_cron_scope
+    from hermes_cli.profiles import get_profile_dir, profile_exists
+
+    if not profile_exists(profile):
+        raise ValueError(f"Profile not found: {profile}")
+    with _profile_cron_scope(get_profile_dir(profile)):
+        yield
+
+
+def _list_all_profiles(include_disabled: bool) -> list[dict[str, Any]]:
+    """Every installed profile's jobs, each tagged with the profile that owns it."""
+    from hermes_cli.profiles import profiles_to_serve
+
+    jobs = []
+    for name, _home in profiles_to_serve(
+        True, include_standalone=True, include_parked=True,
+    ):
+        with _job_scope(name):
+            jobs.extend(
+                {**job, "profile": name}
+                for job in _cron_list(include_disabled=include_disabled)
+            )
+    return jobs
+
+
 async def handle_list_jobs(request: web.Request, *, check_auth) -> web.Response:
     auth_err = check_auth(request)
     if auth_err:
@@ -53,7 +85,11 @@ async def handle_list_jobs(request: web.Request, *, check_auth) -> web.Response:
         return cron_err
     try:
         include_disabled = request.query.get("include_disabled", "").lower() in ("true", "1")
-        jobs = _cron_list(include_disabled=include_disabled)
+        profile = request.query.get("profile")
+        if profile == "all":
+            return web.json_response({"jobs": _list_all_profiles(include_disabled)})
+        with _job_scope(profile):
+            jobs = _cron_list(include_disabled=include_disabled)
         return web.json_response({"jobs": jobs})
     except Exception as e:
         return web.json_response({"error": str(e)}, status=500)
@@ -101,7 +137,8 @@ async def handle_create_job(request: web.Request, *, check_auth) -> web.Response
         if repeat is not None:
             kwargs["repeat"] = repeat
 
-        job = _cron_create(**kwargs)
+        with _job_scope(request.query.get("profile")):
+            job = _cron_create(**kwargs)
         return web.json_response({"job": job})
     except Exception as e:
         return web.json_response({"error": str(e)}, status=500)
@@ -118,7 +155,8 @@ async def handle_get_job(request: web.Request, *, check_auth) -> web.Response:
     if id_err:
         return id_err
     try:
-        job = _cron_get(job_id)
+        with _job_scope(request.query.get("profile")):
+            job = _cron_get(job_id)
         if not job:
             return web.json_response({"error": "Job not found"}, status=404)
         return web.json_response({"job": job})
@@ -149,7 +187,8 @@ async def handle_update_job(request: web.Request, *, check_auth) -> web.Response
             return web.json_response(
                 {"error": f"Prompt must be ≤ {_MAX_PROMPT_LENGTH} characters"}, status=400,
             )
-        job = _cron_update(job_id, sanitized)
+        with _job_scope(request.query.get("profile")):
+            job = _cron_update(job_id, sanitized)
         if not job:
             return web.json_response({"error": "Job not found"}, status=404)
         return web.json_response({"job": job})
@@ -168,7 +207,8 @@ async def handle_delete_job(request: web.Request, *, check_auth) -> web.Response
     if id_err:
         return id_err
     try:
-        success = _cron_remove(job_id)
+        with _job_scope(request.query.get("profile")):
+            success = _cron_remove(job_id)
         if not success:
             return web.json_response({"error": "Job not found"}, status=404)
         return web.json_response({"ok": True})
@@ -187,7 +227,8 @@ async def handle_pause_job(request: web.Request, *, check_auth) -> web.Response:
     if id_err:
         return id_err
     try:
-        job = _cron_pause(job_id)
+        with _job_scope(request.query.get("profile")):
+            job = _cron_pause(job_id)
         if not job:
             return web.json_response({"error": "Job not found"}, status=404)
         return web.json_response({"job": job})
@@ -206,7 +247,8 @@ async def handle_resume_job(request: web.Request, *, check_auth) -> web.Response
     if id_err:
         return id_err
     try:
-        job = _cron_resume(job_id)
+        with _job_scope(request.query.get("profile")):
+            job = _cron_resume(job_id)
         if not job:
             return web.json_response({"error": "Job not found"}, status=404)
         return web.json_response({"job": job})
@@ -225,7 +267,8 @@ async def handle_run_job(request: web.Request, *, check_auth) -> web.Response:
     if id_err:
         return id_err
     try:
-        job = _cron_trigger(job_id)
+        with _job_scope(request.query.get("profile")):
+            job = _cron_trigger(job_id)
         if not job:
             return web.json_response({"error": "Job not found"}, status=404)
         return web.json_response({"job": job})
