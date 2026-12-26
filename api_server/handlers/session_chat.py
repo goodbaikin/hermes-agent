@@ -11,6 +11,7 @@ from typing import Any, Optional
 
 from aiohttp import web
 
+from agent.completion_notices.rendering import PROCESS_COMPLETE_DISPLAY_KIND
 from api_server.handlers.session_child import adopt_child
 from api_server.handlers.session_steer import SteerInbox
 from api_server.handlers.sessions import _resolve_live_session_id
@@ -59,7 +60,7 @@ def _agent_session_id(agent: Any, fallback: str) -> str:
 
 
 @contextmanager
-def _session_runtime_context(session: dict[str, Any], session_id: str):
+def _session_runtime_context(session: dict[str, Any], session_id: str, *, process_wake: bool = False):
     from gateway.run import _profile_runtime_scope
     from gateway.session_context import clear_session_vars, set_session_vars
     from hermes_cli.profiles import get_profile_dir
@@ -75,6 +76,7 @@ def _session_runtime_context(session: dict[str, Any], session_id: str):
         profile=str(profile or ""),
         cwd=cwd,
         async_delivery=False,
+        process_wake=process_wake,
     )
     try:
         # Keep credentials bound through run_conversation and its provider workers,
@@ -236,6 +238,7 @@ async def handle_session_chat_stream(
     unregister_active_session=None,
     subagent_event_callback=None,
     executions=None,
+    waker=None,
 ) -> web.StreamResponse:
     """POST /api/sessions/{session_id}/chat/stream -- stream a session chat turn over SSE."""
     auth_err = check_auth(request)
@@ -254,6 +257,9 @@ async def handle_session_chat_stream(
     request_id = body.get("request_id")
     if request_id is not None and (not isinstance(request_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", request_id)):
         return web.json_response({"error": "Invalid request_id"}, status=400)
+    notice = body.get("notice")  # set by SessionWaker: the message is background results, not the user's
+    if notice is not None and not isinstance(notice, str):
+        return web.json_response({"error": "Invalid notice"}, status=400)
     message = body["message"]
     detached = body.get("background", False)
     requested_session_id = request.match_info["session_id"]
@@ -461,13 +467,15 @@ async def handle_session_chat_stream(
                     if goal_run.stop.is_set():
                         goal_run.pause("interrupted")
                         return {"completed": False, "interrupted": True, "messages": []}
-                    with _session_runtime_context(session, session_id):
+                    with _session_runtime_context(session, session_id, process_wake=waker is not None):
                         result = agent.run_conversation(
                             content, conversation_history=history,
                             persist_user_message=persisted,
+                            persist_user_display_kind=PROCESS_COMPLETE_DISPLAY_KIND if notice and content is user_content else None,
                             persist_user_display_metadata={"performance_turn": {
                                 "accepted_at": accepted_at, "queued_at": queued_at,
-                                "worker_started_at": worker_started_at}},
+                                "worker_started_at": worker_started_at},
+                                **({"display_text": notice} if notice and content is user_content else {})},
                             task_id=session_id,
                         )
                     actual_id = _agent_session_id(agent, session_id)
@@ -532,7 +540,10 @@ async def handle_session_chat_stream(
     goal_run = claim_session_run(db, session_id)
     if goal_run is None:
         return web.json_response({"error": "Session is actively running"}, status=409)
+    started_as = session_id
     goal_run.inbox = inbox
+    if waker is not None:
+        waker.turn_started(session_id, by_user=notice is None)
 
     sse_headers = {
         "Content-Type": "text/event-stream",
@@ -549,7 +560,7 @@ async def handle_session_chat_stream(
     if detached:
         from api_server.handlers.session_execution import SessionExecution
         execution = SessionExecution(executions, db, goal_run, run_id,
-                                     session.get("profile") or session.get("profile_name") or "", sse_headers, request_id)
+                                     session.get("profile") or session.get("profile_name") or "", sse_headers, request_id, notice)
     else:
         response = web.StreamResponse(status=200, headers=sse_headers)
         try:
@@ -565,6 +576,11 @@ async def handle_session_chat_stream(
             register_active_session_task(session_id, agent_task)
         except Exception:
             logger.debug("Failed to register active session task %s", session_id, exc_info=True)
+
+    def _release_session():
+        if waker is not None:
+            waker.turn_ended(started_as, goal_run.session_id, stopped=goal_run.stop.is_set())
+        goal_run.release()
 
     async def _produce(response):
         try:
@@ -820,7 +836,7 @@ async def handle_session_chat_stream(
             except Exception:
                 pass
         finally:
-            goal_run.release()
+            _release_session()
             for alias in goal_run.aliases:
                 try:
                     if unregister_active_session is not None:

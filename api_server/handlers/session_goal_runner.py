@@ -115,6 +115,11 @@ def _find_run(db, session_id):
     return None
 
 
+def session_run_active(db, session_id):
+    with _LOCK:
+        return _find_run(db, session_id) is not None
+
+
 def claim_session_run(db, session_id):
     with _LOCK:
         if _find_run(db, session_id) is not None:

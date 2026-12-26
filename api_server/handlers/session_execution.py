@@ -18,10 +18,11 @@ KEEPALIVE_SECONDS = 15
 
 class SessionExecution:
     """Internal producer sink, independent of any subscriber transport."""
-    def __init__(self, store, db, lease, run_id, profile, headers, request_id=None):
+    def __init__(self, store, db, lease, run_id, profile, headers, request_id=None, notice=None):
         self.store, self.db, self.lease = store, db, lease
         self.run_id, self.profile, self.headers = run_id, profile, headers
         self.request_id = request_id
+        self.notice = notice  # title of the background results that started it; None: a user did
         self.session_id = lease.session_id
         self.status, self.last_event_id = "running", 0
         self.frames, self.size = deque(), 0

@@ -8,6 +8,7 @@ import sqlite3
 import stat
 import time
 import uuid
+from functools import partial
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -19,6 +20,7 @@ except ImportError:
     web = None  # type: ignore[assignment]
 
 from gateway.config import Platform, PlatformConfig
+from api_server.handlers.session_wake import SessionWaker, handle_list_session_wakes
 from api_server.node_registry import NODE_REGISTRY
 from gateway.platforms.base import SendResult
 from api_server.middleware import cors_middleware, body_limit_middleware, security_headers_middleware, _openai_error, MAX_REQUEST_BYTES, _CORS_HEADERS, _IdempotencyCache, _idem_cache, _CRON_AVAILABLE, _cron_list, _cron_get, _cron_create, _cron_update, _cron_remove, _cron_pause, _cron_resume, _cron_trigger
@@ -256,6 +258,8 @@ class StandaloneAPIServer:
         self._active_session_tasks: dict[str, asyncio.Task] = {}
         self._active_session_agents: dict[str, Any] = {}
         self._session_executions: dict[str, Any] = {}
+        self._session_waker = SessionWaker(self)
+        self._waker_task: Optional[asyncio.Task] = None
 
 
     def _register_active_session_task(
@@ -1046,6 +1050,7 @@ class StandaloneAPIServer:
             cors_headers_for_origin=self._cors_headers_for_origin,
             subagent_event_callback=lambda *args, **kwargs: record_subagent_event(self, *args, **kwargs),
             executions=self._session_executions,
+            waker=self._session_waker,
             register_active_session_task=self._register_active_session_task,
             register_active_session_agent=self._register_active_session_agent,
             unregister_active_session=self._unregister_active_session,
@@ -1733,6 +1738,7 @@ class StandaloneAPIServer:
             self._app.router.add_post("/api/sessions/{session_id}/rewind", self._handle_rewind_session)
             self._app.router.add_post("/api/sessions/{session_id}/chat", self._handle_session_chat)
             self._app.router.add_post("/api/sessions/{session_id}/chat/stream", self._handle_session_chat_stream)
+            self._app.router.add_get("/api/session-wakes", partial(handle_list_session_wakes, server=self))
             self._app.router.add_get("/api/sessions/{session_id}/run", self._handle_session_execution)
             self._app.router.add_get("/api/sessions/{session_id}/run/events", self._handle_session_execution)
             self._app.router.add_post("/api/sessions/{session_id}/run/stop", self._handle_session_execution)
@@ -1792,6 +1798,7 @@ class StandaloneAPIServer:
             await self._site.start()
 
             self._running = True
+            self._waker_task = asyncio.create_task(self._session_waker.run())
             if not self._api_key:
                 logger.warning(
                     "[%s] ⚠️  No API key configured (API_SERVER_KEY / platforms.api_server.key). "
@@ -1813,6 +1820,9 @@ class StandaloneAPIServer:
     async def disconnect(self) -> None:
         """Stop the aiohttp web server."""
         self._running = False
+        if self._waker_task is not None:
+            self._waker_task.cancel()
+            self._session_waker.release_listeners()
         # Stop ConnectionManager cleanup
         try:
             from api_server.connection_manager import CONNECTION_MANAGER

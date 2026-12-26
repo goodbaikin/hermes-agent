@@ -163,7 +163,7 @@ def _apply_async_support(proc_session, result_data, notify_on_complete, watch_pa
     (``agent.turn_finite_completions``). Otherwise stamp gateway routing. Returns (notify, watch_patterns)."""
     if not (notify_on_complete or watch_patterns):
         return notify_on_complete, watch_patterns
-    from gateway.session_context import async_delivery_supported, get_session_env
+    from gateway.session_context import async_delivery_supported, get_session_env, process_wake_supported  # health: allow PLC0415 -- lazy: the spawn path stays import-light
     from terminal_backends.hosted_scope import hosted_scope
     from tools.process_registry_wait_policy import finite_turn_delivers_completions  # health: allow PLC0415 -- lazy like the gateway import above (spawn path stays import-light)
 
@@ -176,6 +176,8 @@ def _apply_async_support(proc_session, result_data, notify_on_complete, watch_pa
         if async_delivery_supported():
             _stamp_gateway_routing(proc_session, get_session_env)
         return notify_on_complete, watch_patterns
+    if process_wake_supported():
+        return notify_on_complete, watch_patterns  # taken from the queue by session id: no chat routing
     # A hosted agent's process is invisible outside its scope, and no notification consumer binds
     # that scope (the gateway watcher and every drain pass over it), so its notice could never land.
     if async_delivery_supported() and hosted_scope() is None:
@@ -356,8 +358,10 @@ def yield_to_background_handler(
 
 def _stamp_routing_if_gateway(process_registry, session, session_key) -> None:
     """Route the adopted session's completion like a normal notify_on_complete spawn."""
-    from gateway.session_context import async_delivery_supported, get_session_env
+    from gateway.session_context import async_delivery_supported, get_session_env, process_wake_supported  # health: allow PLC0415 -- lazy: the spawn path stays import-light
     from tools.process_registry_wait_policy import finite_turn_delivers_completions  # health: allow PLC0415 -- lazy like the gateway import above
+    if process_wake_supported():
+        return
     if finite_turn_delivers_completions():
         from gateway.session_finite import hold_for_finite_turn  # health: allow PLC0415 -- lazy like the gateway import above
         hold_for_finite_turn(session)  # the finite stop gate takes it (see _apply_async_support)
