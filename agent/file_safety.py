@@ -15,7 +15,7 @@ import socket
 from contextlib import suppress
 from functools import lru_cache
 from pathlib import Path
-from typing import Optional
+from typing import NamedTuple, Optional
 
 from hermes_cli.home_data_layout import (
     CREDENTIAL_STORE_DIRS, HERMES_PROTECTED_SUBPATHS, HOME_ENV_FILES, PROXY_TOKEN_FILE, SECRET_CACHE_STORES)
@@ -598,7 +598,27 @@ def is_project_env_basename(name: str) -> bool:
     return name.casefold() in _BLOCKED_PROJECT_ENV_BASENAMES
 
 
-def get_read_block_error(path: str) -> Optional[str]:
+class ReadDenyLocations(NamedTuple):
+    """Where the denied Hermes paths resolve right now."""
+
+    hub_caches: list[Path]
+    credential_files: frozenset[str]  # ``deny_key`` form
+    dirs: list[tuple[Path, str, str]]  # (directory, message for itself, message for a file inside)
+
+
+def read_deny_locations() -> ReadDenyLocations:
+    """The locations :func:`get_read_block_error` denies. Resolving them costs a filesystem walk per
+    store and profile, so a caller checking many paths in one operation takes them once and passes them
+    in. Never keep them beyond that operation: a store can be created or re-linked at any time."""
+    homes = _credential_store_dirs()
+    return ReadDenyLocations(
+        [home / "skills" / ".hub" for home in homes],
+        frozenset(map(deny_key, _resolve_each(home / name for name in _CREDENTIAL_FILE_NAMES for home in homes))),
+        [(resolved, dir_msg, file_msg) for subdir, dir_msg, file_msg in _READ_DENIED_DIRS
+         for resolved in _resolve_each(home / subdir for home in homes)])
+
+
+def get_read_block_error(path: str, locations: Optional[ReadDenyLocations] = None) -> Optional[str]:
     """Return an error message when a read targets a denied Hermes path.
 
     Blocked: device/fd/proc files that hang reads or leak process state (``/dev/zero``,
@@ -623,31 +643,27 @@ def get_read_block_error(path: str) -> Optional[str]:
     local = local_drive_spelling(path)
     lexical = sandbox_lexical_path(local)
     resolved = Path(lexical) if lexical is not None else Path(local).expanduser().resolve()
-    hermes_dirs = _credential_store_dirs()
+    locations = locations or read_deny_locations()
     reason = None
     if is_blocked_device_path(os.path.expanduser(local)) or is_blocked_device_path(str(resolved)):
         reason = (
             "is a device or process file: reading it can hang or leak process state "
             "(environment, command line, memory layout)." + _DID_SUFFIX
         )
-    elif any(deny_path_under(resolved, hd / "skills" / ".hub") for hd in hermes_dirs):
+    elif any(deny_path_under(resolved, hub) for hub in locations.hub_caches):
         reason = (
             "is an internal Hermes cache file and cannot be read directly to prevent "
             "prompt injection. Use the skills_list or skill_view tools instead."
         )
-    elif any(deny_key(resolved) in map(deny_key, _resolve_each(hd / name for hd in hermes_dirs))
-             for name in _CREDENTIAL_FILE_NAMES):
+    elif deny_key(resolved) in locations.credential_files:
         reason = (
             "is a Hermes credential store and cannot be read directly. Provider tools "
             "consume these credentials through internal channels." + _DID_SUFFIX
         )
     else:
-        for subdir, dir_msg, file_msg in _READ_DENIED_DIRS:
-            for blocked_dir in _resolve_each(hd / subdir for hd in hermes_dirs):
-                if deny_path_under(resolved, blocked_dir):
-                    reason = (dir_msg if deny_key(resolved) == deny_key(blocked_dir) else file_msg) + _DID_SUFFIX
-                    break
-            if reason:
+        for blocked_dir, dir_msg, file_msg in locations.dirs:
+            if deny_path_under(resolved, blocked_dir):
+                reason = (dir_msg if deny_key(resolved) == deny_key(blocked_dir) else file_msg) + _DID_SUFFIX
                 break
         if reason is None and is_project_env_basename(resolved.name):
             reason = (

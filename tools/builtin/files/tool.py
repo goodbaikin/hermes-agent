@@ -17,10 +17,11 @@ import stat
 import threading
 import time
 from contextlib import ExitStack
+from functools import cache
 from pathlib import Path, PurePath, PurePosixPath, PureWindowsPath
 from typing import Any, Optional
 
-from agent.file_safety import get_nt_namespace_error, get_read_block_error, is_blocked_device_path
+from agent.file_safety import get_nt_namespace_error, get_read_block_error, is_blocked_device_path, read_deny_locations
 from tools.results import GUARDRAIL_REFUSAL_KEY
 from tools.user_device.routes import current_machine_shell
 from tools.builtin.files.v4a import PATCH_SHAPE_ERROR, PatchShape, patch_shape
@@ -300,10 +301,15 @@ def _filter_read_blocked_search_results(result, task_id: str = "default") -> int
     return cwd-relative paths; the process cwd can differ).
     """
     omitted = 0
+    locations = read_deny_locations()
+
+    @cache
+    def _blocked(path: str) -> bool:
+        return bool(get_read_block_error(_resolved_match_path(path, task_id), locations))
 
     def _allowed(path: str) -> bool:
         nonlocal omitted
-        if get_read_block_error(_resolved_match_path(path, task_id)):
+        if _blocked(path):
             omitted += 1
             return False
         return True
@@ -1398,7 +1404,8 @@ def _note_search_complete(file_ops, result, result_dict: dict, *, pattern: str, 
     if everywhere is None:
         note += ". Hidden and gitignored files were not verified."
     else:
-        if any(get_read_block_error(_resolved_match_path(p, task_id)) for p in everywhere):
+        locations = read_deny_locations()
+        if any(get_read_block_error(_resolved_match_path(p, task_id), locations) for p in everywhere):
             return  # same policy as the primary rows: an omitted match means no completeness claim
         skipped = sorted(p for p in everywhere if p not in visible)
         note += (" (hidden and gitignored files checked too, except dependency/build trees such as "
