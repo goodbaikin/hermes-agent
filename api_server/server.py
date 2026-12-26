@@ -20,6 +20,7 @@ except ImportError:
     web = None  # type: ignore[assignment]
 
 from gateway.config import Platform, PlatformConfig
+from api_server.handlers.session_live import SessionQuestions, handle_session_live
 from api_server.handlers.session_wake import SessionWaker, handle_list_session_wakes
 from api_server.node_registry import NODE_REGISTRY
 from gateway.platforms.base import SendResult
@@ -259,6 +260,7 @@ class StandaloneAPIServer:
         self._active_session_agents: dict[str, Any] = {}
         self._session_executions: dict[str, Any] = {}
         self._session_waker = SessionWaker(self)
+        self._session_questions = SessionQuestions()
         self._waker_task: Optional[asyncio.Task] = None
 
 
@@ -631,6 +633,7 @@ class StandaloneAPIServer:
         tool_complete_callback=None,
         profile: Optional[str] = None,
         reasoning_callback=None,
+        clarify_callback=None,
     ) -> Any:
         """
         Create an AIAgent instance using the gateway's runtime config.
@@ -692,6 +695,7 @@ class StandaloneAPIServer:
                             tool_progress_callback=tool_progress_callback,
                             tool_start_callback=tool_start_callback,
                             tool_complete_callback=tool_complete_callback,
+                            clarify_callback=clarify_callback,
                             profile=profile,
                         )
                     finally:
@@ -744,6 +748,7 @@ class StandaloneAPIServer:
                     cached.tool_progress_callback = tool_progress_callback
                     cached.tool_start_callback = tool_start_callback
                     cached.tool_complete_callback = tool_complete_callback
+                    cached.clarify_callback = clarify_callback
                     # Update ephemeral system prompt if provided
                     if ephemeral_system_prompt is not None:
                         cached.ephemeral_system_prompt = ephemeral_system_prompt
@@ -753,6 +758,8 @@ class StandaloneAPIServer:
 
         user_config = _load_gateway_config()
         enabled_toolsets = sorted(_get_platform_tools(user_config, "api_server"))
+        if clarify_callback is not None:
+            enabled_toolsets.append("webui")
 
         max_iterations = _current_max_iterations()
 
@@ -776,6 +783,7 @@ class StandaloneAPIServer:
             tool_progress_callback=tool_progress_callback,
             tool_start_callback=tool_start_callback,
             tool_complete_callback=tool_complete_callback,
+            clarify_callback=clarify_callback,
             # Also as the interface: the compressor binds it at construction and refuses to compact without it.
             session_db=db.persistence if db is not None else None,
             persistence=db.persistence if db is not None else None,
@@ -1051,6 +1059,7 @@ class StandaloneAPIServer:
             subagent_event_callback=lambda *args, **kwargs: record_subagent_event(self, *args, **kwargs),
             executions=self._session_executions,
             waker=self._session_waker,
+            questions=self._session_questions,
             register_active_session_task=self._register_active_session_task,
             register_active_session_agent=self._register_active_session_agent,
             unregister_active_session=self._unregister_active_session,
@@ -1744,6 +1753,9 @@ class StandaloneAPIServer:
             self._app.router.add_post("/api/sessions/{session_id}/run/stop", self._handle_session_execution)
             self._app.router.add_post("/api/sessions/{session_id}/run/steer", self._handle_session_execution)
             self._app.router.add_get("/api/sessions/{session_id}/edits", self._handle_session_edits)
+            self._app.router.add_get("/api/sessions/{session_id}/live", partial(handle_session_live, server=self))
+            self._app.router.add_post("/api/sessions/{session_id}/question", partial(handle_session_live, server=self))
+            self._app.router.add_post("/api/sessions/{session_id}/jobs/{job_id}/stop", partial(handle_session_live, server=self))
             self._app.router.add_get("/api/memory", self._handle_get_memory)
             self._app.router.add_post("/api/memory", self._handle_add_memory)
             self._app.router.add_patch("/api/memory", self._handle_replace_memory)

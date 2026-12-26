@@ -215,6 +215,8 @@ TOOLSETS = {
         "interactive UI tools like clarify or send_message)",
         _core_without("text_to_speech", "clarify", "computer_use", kanban=False),
     ),
+    # Added per session by the API server when the client can show both; the task list is then not deferred.
+    "webui": _ts("Questions and a live task list for Web UI chats (added per session)", ["clarify", "todo_list"]),
     "hermes-cli": _bundle("Full interactive CLI toolset - all default tools plus cronjob management"),
 
     # Mirrors hermes-cli; `hermes tools` platform config filters it down and

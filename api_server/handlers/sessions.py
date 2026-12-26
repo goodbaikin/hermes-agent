@@ -180,13 +180,16 @@ def _lineage_ids(db: Any, session_id: str) -> list[str]:
 
 def _messages_for_lineage(db: Any, session_id: str, order: str = "asc") -> tuple[list[dict[str, Any]], list[str]]:
     ids = _lineage_ids(db, session_id)
-    items: list[dict[str, Any]] = []
+    placed: list[tuple[float, int, dict[str, Any]]] = []
     for sid in ids:
+        latest = 0.0  # a message is stamped before it is stored, so stamps alone can swap neighbours
         try:
-            items.extend(db.get_messages(sid, order="asc"))
+            for msg in db.get_messages(sid, order="asc"):
+                latest = max(latest, msg.get("timestamp") or 0)
+                placed.append((latest, msg.get("id") or 0, msg))
         except Exception:
             logger.debug("Failed to load lineage messages for %s", sid, exc_info=True)
-    items.sort(key=lambda msg: (msg.get("timestamp") or 0, msg.get("id") or 0))
+    items = [msg for _at, _id, msg in sorted(placed, key=lambda entry: entry[:2])]
     if order == "desc":
         items.reverse()
     return items, ids

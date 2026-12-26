@@ -370,6 +370,8 @@ def _compute_tool_definitions(enabled_toolsets: Optional[list[str]] = None, disa
         # Never infer this selection from availability (mixed tools can be offline).
         if set(enabled_toolsets or ()) - {"context_engine"} == {"computer_use"}:
             ts_cfg = replace(ts_cfg, defer_tools=ts_cfg.effective_defer_tools - {"computer_use"})
+        if "webui" in (enabled_toolsets or ()):  # the chat shows the list while the agent works through it
+            ts_cfg = replace(ts_cfg, defer_tools=ts_cfg.effective_defer_tools - {"todo_list"})
         if not skip_tool_search_assembly and ts_cfg.enabled != "off":
             assembly = assemble_tool_defs(filtered_tools, context_length=_resolve_active_context_length(), config=ts_cfg)
             if assembly.activated and not quiet_mode:

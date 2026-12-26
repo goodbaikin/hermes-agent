@@ -32,6 +32,7 @@ RETRY_SECONDS = 30.0
 LISTED_SECONDS = 60.0  # a client that asks more often than this misses no run
 LONG_POLL_SECONDS = 20.0
 MAX_WAKES = 10
+STOPPED_BY_USER = "the user"  # termination source of a job stopped in the Web UI
 
 LAST_WAKE_NOTE = (
     f"\n\n[This is automatic turn {MAX_WAKES} without a message from the user. Later results wait until the user "
@@ -78,6 +79,9 @@ class SessionWaker:
         queue = process_registry.completion_queue
         with queue.mutex:
             owners = {str(event.get("owner_task_id") or "") for event in queue.queue}
+            for event in queue.queue:
+                if event.get("termination_source") == STOPPED_BY_USER:
+                    event["completion_reason"] = "killed"  # not a crash with exit code -9
         for owner in owners - {""}:
             db = self._server._get_session_db()
             session_id = _resolve_live_session_id(db, owner)

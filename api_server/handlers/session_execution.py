@@ -162,7 +162,10 @@ async def handle_session_execution(request, *, server):
     if run is None:
         return web.json_response({"error": "Run not found"}, status=404)
     if request.path.endswith("/run/steer"):
-        return await _steer(request, run)
+        response = await _steer(request, run)
+        if response.status == 200:
+            server._session_questions.user_wrote(db, _resolve_live_session_id(db, run.session_id))
+        return response
     if request.method == "POST":
         if run.finished_at is None:
             await server._stop_active_session(run.session_id, reason="Session run stopped via API", wait_timeout=0.1)

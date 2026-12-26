@@ -73,6 +73,16 @@ async def test_completion_starts_a_turn_that_clients_can_find(wake):
 
 
 @pytest.mark.asyncio
+async def test_a_job_the_user_stopped_is_not_reported_as_a_crash(wake):
+    async with Client(wake) as client:
+        wake.finish(exit_code=-9)
+        wake.queue.queue[0]["termination_source"] = session_wake.STOPPED_BY_USER
+        await client.deliver()
+    assert "terminated by the user" in wake.calls[0][1]
+    assert wake.calls[0][3]["persist_user_display_metadata"]["display_text"] == "Background Process Terminated: make"
+
+
+@pytest.mark.asyncio
 async def test_a_client_that_knows_every_run_waits_for_the_next(wake):
     async with Client(wake) as client:
         waiting = asyncio.ensure_future(client.get("/api/session-wakes", params={"known": ""}))

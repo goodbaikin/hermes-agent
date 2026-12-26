@@ -239,6 +239,7 @@ async def handle_session_chat_stream(
     subagent_event_callback=None,
     executions=None,
     waker=None,
+    questions=None,
 ) -> web.StreamResponse:
     """POST /api/sessions/{session_id}/chat/stream -- stream a session chat turn over SSE."""
     auth_err = check_auth(request)
@@ -404,6 +405,12 @@ async def handle_session_chat_stream(
                 payload["phase"] = kwargs["phase"]
             _queue_event("tool.progress", payload)
 
+    clarify = {}
+    # Only a Web UI chat has someone at a screen that shows the question.
+    if questions is not None and session.get("source") == "webui":
+        clarify["clarify_callback"] = lambda asked: questions.ask(session_id, asked, lambda event, payload: _queue_event(
+            event, {"session_id": session_id, "run_id": run_id, **payload}))
+
     agent_ref = [None]
     completed_tool_call_ids = set()
 
@@ -453,6 +460,7 @@ async def handle_session_chat_stream(
                     tool_start_callback=_on_tool_start,
                     tool_complete_callback=_make_tool_complete_callback(run_id, loop),
                     profile=session.get("profile"),
+                    **clarify,
                 )
                 attach_session_db(agent, db)
                 agent_ref[0] = agent
