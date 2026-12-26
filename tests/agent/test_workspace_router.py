@@ -457,3 +457,20 @@ def test_common_backend_tools_bypass_legacy_workspace_router(monkeypatch):
         assert tool_calls.handle_function_call(name, args, task_id="session") == "{}"
 
     assert [name for name, _args in dispatched] == list(calls)
+
+
+def test_routing_follows_a_config_change_without_parsing_the_file_per_call(tmp_path, monkeypatch):
+    import hermes_yaml
+    from agent import workspace_router
+    config = tmp_path / "config.yaml"
+    config.write_text("workspace_mode: replace\n", encoding="utf-8")
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path))
+    parses = []
+    real = hermes_yaml._load
+    monkeypatch.setattr(hermes_yaml, "_load", lambda *a, **k: parses.append(1) or real(*a, **k))
+
+    assert {workspace_router._get_workspace_mode() for _ in range(50)} == {"replace"}
+    assert len(parses) < 10
+
+    config.write_text("workspace_mode: extend\n# changed\n", encoding="utf-8")
+    assert workspace_router._get_workspace_mode() == "extend"

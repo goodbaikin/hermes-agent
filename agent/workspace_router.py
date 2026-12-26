@@ -26,18 +26,14 @@ _WORKSPACE_TOOLS = {
 
 
 def _get_workspace_mode() -> str:
-    """Read workspace_mode from config. Defaults to 'extend'."""
+    """Read workspace_mode from config. Defaults to 'extend'. Asked for every path a tool handles, so it reads
+    the config cache (refreshed when the file changes) instead of parsing the file."""
     try:
-        from hermes_cli.config_backend import config_exists, read_config_doc
-        from hermes_constants import get_hermes_home
+        from hermes_cli.config import load_config_readonly
 
-        config_path = Path(get_hermes_home()) / "config.yaml"
-        if config_exists(config_path):
-            config = read_config_doc(config_path) or {}
-            return config.get("workspace_mode", "extend")
+        return load_config_readonly().get("workspace_mode", "extend")
     except Exception:
-        pass
-    return "extend"
+        return "extend"
 
 
 def _resolve_workspace() -> Optional[str]:
