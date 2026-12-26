@@ -530,7 +530,9 @@ def trailing_amp_background_command(command: str) -> str | None:
     return stripped
 
 
-def _read_script_for_guard(env: Any, guard_cwd: str, script_path: str, max_bytes: int) -> Optional[str]:
+def _read_script_for_guard(
+    env: Any, guard_cwd: str, script_path: str, max_bytes: int, *, local: bool = False,
+) -> Optional[str]:
     """Best-effort script read: host filesystem first, then a bounded
     ``env.execute('head -c ... < path')`` for remote backends. Binary content
     (NUL byte) is not a script: feeding it to the guard tokenizes machine code
@@ -547,6 +549,8 @@ def _read_script_for_guard(env: Any, guard_cwd: str, script_path: str, max_bytes
                 data = local_path.read_bytes()
                 if len(data) <= max_bytes:
                     return None if b"\x00" in data else data.decode("utf-8", errors="replace")
+            if local:  # a large executable: the scan already skipped it, and the local shell has the same file
+                return None
     except Exception:
         pass
     # Remote backend: bound the read at the source with `head -c` so an
@@ -629,7 +633,8 @@ def gateway_lifecycle_block(
         # Local backend only: the command shares this process's PID namespace, and the probe above
         # proved this process IS the supervised gateway (#149944).
         gateway_pid=os.getpid() if env_type == "local" else None,
-        read_remote_script=lambda p: _read_script_for_guard(env, guard_cwd, p, _MAX_REFERENCED_SCRIPT_BYTES),
+        read_remote_script=lambda p: _read_script_for_guard(
+            env, guard_cwd, p, _MAX_REFERENCED_SCRIPT_BYTES, local=env_type == "local"),
     )
     if unsafe and refusal:
         # Not a lifecycle command: a script the command EXECUTES could not be scanned (budget,
