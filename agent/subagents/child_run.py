@@ -537,10 +537,21 @@ def _register_child(
     })
     return _subagent_id
 
-def _create_isolated_worktree(parent_agent: Any, parent_task_id: Any, subagent_id: Optional[str]):
+def _create_isolated_worktree(parent_agent: Any, parent_task_id: Any, subagent_id: Optional[str],
+                              repo: Optional[str] = None):
     """Opt-in worktree isolation: own git worktree off the parent's HEAD (the
     child's terminal starts there). Git-only, local-backend-only; failures
-    degrade silently to the shared workspace. Returns the worktree info or None."""
+    degrade silently to the shared workspace. Returns the worktree info or None.
+
+    *repo* is the task's own ``worktree`` request: it applies whatever the setting says, and a failure raises,
+    because the parent started several writers counting on it."""
+    if repo:
+        from agent.subagents.worktree import create_subagent_worktree
+        info = create_subagent_worktree(repo, subagent_id=subagent_id)
+        if info is None:
+            raise RuntimeError(f"Could not create a worktree of {repo} (no commit yet, or too little disk space). "
+                               "The subagent did not run.")
+        return info
     if not _get_worktree_isolation():
         return None
     with _quiet("worktree isolation setup failed: %s"):
@@ -910,6 +921,12 @@ def _build_result_entry(
         entry["missed_steer"] = _missed_steer
         _miss_note = ("[steer did not land — the subagent finished before it could " f"be delivered: {_missed_steer}]")
         entry["summary"] = f"{summary}\n\n{_miss_note}" if summary else _miss_note
+    if status == "interrupted" and getattr(child, "_delegate_stopped_by_user", None) is True:
+        entry["stopped_by"] = "the user, on purpose, from the chat UI"
+    if isinstance(told := getattr(child, "_delegate_user_messages", None), list) and told:
+        # Its own field: inside the summary it reads as the child's words, and a careful parent distrusts it.
+        entry["user_messages"] = {"recorded_by": "Hermes: the user sent these to this subagent from the chat UI "
+                                                 "while it ran, so work they asked for is in scope", "texts": told}
     return entry
 
 
@@ -1062,7 +1079,9 @@ class _ChildRun:
         if resumed is not None:
             self.worktree_info = resumed.get("worktree")
         else:
-            self.worktree_info = _create_isolated_worktree(self.parent_agent, self.parent_task_id, self.subagent_id)
+            repo = getattr(self.child, "_delegate_worktree_repo", None)
+            self.worktree_info = _create_isolated_worktree(
+                self.parent_agent, self.parent_task_id, self.subagent_id, **({"repo": repo} if isinstance(repo, str) else {}))
         if self.worktree_info is not None and resumed is None:
             with _quiet("worktree cwd seed failed: %s"), child_profile_scope(self.child):
                 from tools.terminal_tool import record_session_cwd as _rsc

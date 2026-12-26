@@ -378,6 +378,9 @@ async def handle_get_session(request: web.Request, *, check_auth, ensure_session
                     normalized["current_prompt_tokens"] = estimated
             except Exception:
                 logger.debug("Failed to estimate prompt tokens for %s", resolved, exc_info=True)
+        from api_server.handlers.session_child import child_info, is_child
+        if normalized and is_child(normalized):
+            normalized["subagent"] = child_info(db, normalized)
         return web.json_response({"session": normalized})
     except Exception as e:
         logger.exception("Error getting session")

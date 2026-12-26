@@ -61,16 +61,20 @@ def resolve_repo_root(path: Optional[str]) -> Optional[str]:
 
 
 def _ensure_gitignore_entry(repo_root: str) -> None:
-    """Best-effort: keep ``.worktrees/`` out of git status."""
-    gitignore = Path(repo_root) / ".gitignore"
+    """Best-effort: keep ``.worktrees/`` out of git status, without changing a file the repository tracks."""
     try:
+        if _run_git(["check-ignore", "-q", ".worktrees/x"], cwd=repo_root).returncode == 0:
+            return
+        exclude = _run_git(["rev-parse", "--git-path", "info/exclude"], cwd=repo_root).stdout.strip()
+        gitignore = Path(repo_root) / exclude
+        gitignore.parent.mkdir(parents=True, exist_ok=True)
         existing = gitignore.read_text(encoding="utf-8-sig", errors="replace") if gitignore.exists() else ""
         if ".worktrees/" not in existing.splitlines():
             with open(gitignore, "a", encoding="utf-8") as f:
                 sep = "\n" if existing and not existing.endswith("\n") else ""
                 f.write(f"{sep}.worktrees/\n")
     except Exception as exc:
-        logger.debug("subagent worktree: could not update .gitignore: %s", exc)
+        logger.debug("subagent worktree: could not update info/exclude: %s", exc)
 
 
 def create_subagent_worktree(parent_cwd: Optional[str], subagent_id: Optional[str] = None) -> Optional[dict[str, str]]:
@@ -356,7 +360,9 @@ def build_worktree_context_note(info: dict[str, str]) -> str:
         f"at: {info.get('path')}\n"
         f"Your dedicated branch is: {info.get('branch')}\n"
         "All file edits and shell commands must happen inside this worktree directory (your "
-        "terminal already starts there). Do NOT cd to the main repository checkout. Commit your "
+        "terminal already starts there). Do NOT cd to the main repository checkout: a path the task gives under "
+        f"{info.get('repo_root')} means the same file in this worktree. It starts from the last commit, without "
+        "uncommitted changes. Commit your "
         "changes to your branch when done; the parent agent will review and merge your branch. If "
         "you make no commits and leave the tree clean, the worktree is discarded automatically; "
         "otherwise it is archived (restorable) and removed when you finish."

@@ -820,7 +820,21 @@ With isolation on:
   defaults, not measurements, so inspect the worktree rather than assuming
   the child produced nothing.
 
-Scope: opt-in, git-only, and local-terminal-backend-only. In a non-git
+One task can ask for its own worktree without the setting: `worktree` on a
+task names the git repository, which need not be the parent's working
+directory.
+
+```json
+{"tasks": [
+  {"goal": "Fix the flaky login test", "worktree": "/srv/app"},
+  {"goal": "Add the export endpoint", "worktree": "/srv/app"}
+]}
+```
+
+A path that is no local git repository refuses the call, and a worktree that
+cannot be created fails that task: it never falls back to the shared checkout.
+
+Scope of the setting: opt-in, git-only, and local-terminal-backend-only. In a non-git
 directory, on docker/ssh/modal backends, or if worktree creation fails, the
 setting degrades silently to today's shared-workspace behavior — never an
 error.

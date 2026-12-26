@@ -213,6 +213,29 @@ class ApiSessionDB:
     def set_session_profile(self, session_id: str, profile: Optional[str]) -> bool:
         return self._update_row("UPDATE sessions SET profile = ? WHERE id = ?", (profile, session_id))
 
+    def adopt_child_session(self, session_id: str, *, cwd: Optional[str], profile: Optional[str]) -> None:
+        """Put a finished subagent's working directory, profile and provider on its row, and reopen it."""
+        self._update_row(
+            """UPDATE sessions SET cwd = ?, profile = ?, model_config = CASE
+                 WHEN json_extract(model_config, '$.provider') IS NOT NULL OR billing_provider IS NULL THEN model_config
+                 WHEN billing_provider = 'custom' THEN json_set(model_config, '$.provider', billing_provider,
+                                                                '$.base_url', billing_base_url)
+                 ELSE json_set(model_config, '$.provider', billing_provider) END WHERE id = ?""",
+            (cwd, profile, session_id))
+        self.persistence.sessions.reopen(session_id)
+
+    def list_children(self, session_ids: list[str], limit: int) -> list[dict[str, Any]]:
+        """Stored subagent runs delegated from ``session_ids``, newest first, with their first user message."""
+        marks = ",".join("?" * len(session_ids))
+        return [dict(row) for row in self._holder()._read_all(
+            f"""SELECT s.id, s.model, s.started_at, s.ended_at, s.tool_call_count,
+                       json_extract(s.model_config, '$._subagent_id') AS subagent_id,
+                       (SELECT m.content FROM messages m WHERE m.session_id = s.id AND m.role = 'user'
+                        ORDER BY m.id LIMIT 1) AS task
+                FROM sessions s WHERE s.source = 'subagent' AND s.parent_session_id IN ({marks})
+                  AND json_extract(s.model_config, '$._delegate_from') = s.parent_session_id
+                ORDER BY s.started_at DESC LIMIT ?""", (*session_ids, limit))]
+
     def update_current_prompt_tokens(self, session_id: str, prompt_tokens: int) -> bool:
         return self._update_row(
             "UPDATE sessions SET current_prompt_tokens = ? WHERE id = ?", (prompt_tokens, session_id))
@@ -274,12 +297,15 @@ class ApiSessionDB:
         return self.persistence.sessions.get_title(session_id)
 
     def _session_lineage_root_to_tip(self, session_id: str) -> list[str]:
-        """Every ``parent_session_id`` ancestor (not only compression parents), root first."""
+        """Every ``parent_session_id`` ancestor (not only compression parents), root first. A subagent's chat
+        starts at the subagent: the conversation that delegated it is not its history."""
         chain: list[str] = []
         current: Optional[str] = session_id
         while current and current not in chain and len(chain) < 100:
             chain.append(current)
-            row = self._holder()._read_one("SELECT parent_session_id FROM sessions WHERE id = ?", (current,))
+            row = self._holder()._read_one(
+                "SELECT CASE WHEN json_valid(model_config) AND json_extract(model_config, '$._delegate_from') = "
+                "parent_session_id THEN NULL ELSE parent_session_id END FROM sessions WHERE id = ?", (current,))
             current = row[0] if row is not None else None
         return list(reversed(chain)) or [session_id]
 

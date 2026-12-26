@@ -767,6 +767,8 @@ def apply_subagent_title(session_db, session_id: str, goal: str, *, persistence=
     runs fan out in bulk, and the prefix alone is what tells them apart from conversations wherever
     ``sessions.show_subagents`` lists them (#97202). Collisions get ``#N``. Never raises."""
     try:
+        from agent.subagents.progress import task_of_message
+        goal = task_of_message(goal)
         derived = derive_title(goal) if is_titleable_user_message(goal) else None
         return _persist_session_title(
             session_db, session_id, f"Subagent: {derived}", source="derived", persistence=persistence,

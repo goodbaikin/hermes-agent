@@ -230,6 +230,13 @@ def child_task_message(goal: str, context: Optional[str]) -> str:
     return prefix + goal
 
 
+def task_of_message(message: str) -> str:
+    """The goal inside a child's first user turn (``child_task_message``), without the brief before it and the
+    worktree note (``build_worktree_context_note``) after it."""
+    goal = message.rpartition("\n\nTASK:\n")[2] if message.startswith("CONTEXT:\n") else message
+    return goal.partition("\n\n[WORKTREE ISOLATION]")[0]
+
+
 def _resolve_workspace_hint(parent_agent) -> Optional[str]:
     """Best-effort local workspace hint for child prompts: only a concrete
     absolute directory is ever injected (never a fake container path).

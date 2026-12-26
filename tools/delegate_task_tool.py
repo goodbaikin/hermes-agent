@@ -167,6 +167,12 @@ DELEGATE_TASK_SCHEMA: dict[str, Any] = {
                             items={"type": "string"},
                             maxItems=_MAX_TASK_IMAGES,
                         ),
+                        "worktree": _p(
+                            "string",
+                            "Path of a git repository. Gives this child its own checkout of it on a new branch, "
+                            "started from the last commit; the result names the branch to review and merge. Set it "
+                            "when several children change the same repository.",
+                        ),
                         "group": _p(
                             "string",
                             "Result-delivery bucket. Tasks sharing a group return together in ONE message once all of "

@@ -142,13 +142,15 @@ def _close_subagent_steering(subagent_id: str, agent: Any) -> Optional[str]:
             return None
         return pending if isinstance(pending, str) and pending.strip() else None
 
-def interrupt_subagent(subagent_id: str) -> bool:
+def interrupt_subagent(subagent_id: str, *, by_user: bool = False) -> bool:
     """Request that one running subagent stop at its next iteration boundary
     (cooperative: the flag propagates to in-flight tools and recurses into
     grandchildren via AIAgent.interrupt()). True iff a matching subagent was found."""
     with _active_subagents_lock:
         record = _active_subagents.get(subagent_id)
     agent = record.get("agent") if record else None
+    if by_user and agent is not None:
+        agent._delegate_stopped_by_user = True  # the child's result tells the parent
     return interrupt_child(agent, subagent_id)
 
 
@@ -182,9 +184,10 @@ def _subagent_transport_matches(record, transport) -> bool:
 
 def steer_subagent(
     subagent_id: str, text: str, *, owner_session_id: Optional[str] = None, owner_transport: Any = None,
-    owner_session_record: Any = None,
+    owner_session_record: Any = None, from_user: bool = False,
 ) -> bool:
-    """Queue steering text into a running subagent without stopping it.
+    """Queue steering text into a running subagent without stopping it. ``from_user``: the user wrote it to the
+    child directly, so the child's result tells the parent about it.
 
     AIAgent.steer() queues the text; the child receives it as a user message after its current tool calls, which are
     never cut. True iff the text was QUEUED while the child still accepted work; False for unknown/closed id,
@@ -210,7 +213,10 @@ def steer_subagent(
         if agent is None:
             return False
         try:
-            return bool(agent.steer(text))
+            accepted = bool(agent.steer(text))
+            if accepted and from_user:
+                agent._delegate_user_messages = [*(getattr(agent, "_delegate_user_messages", None) or []), text]
+            return accepted
         except Exception as exc:
             logger.debug("steer_subagent(%s) failed: %s", subagent_id, exc)
             return False
@@ -234,9 +240,10 @@ _PRIVATE_RECORD_KEYS = frozenset({
 
 def list_active_subagents() -> list[dict[str, Any]]:
     """Copy of the running subagent tree ({subagent_id, parent_id, depth, goal, model,
-    started_at, tool_count, status, ...}); safe from any thread."""
+    started_at, tool_count, status, child_session_id, ...}); safe from any thread."""
     with _active_subagents_lock:
-        return [{k: v for k, v in r.items() if k not in _PRIVATE_RECORD_KEYS} for r in _active_subagents.values()]
+        return [{**{k: v for k, v in r.items() if k not in _PRIVATE_RECORD_KEYS},
+                 "child_session_id": getattr(r.get("agent"), "session_id", None)} for r in _active_subagents.values()]
 
 def _is_descendant_of(child_agent: Any, parent_agent: Any) -> bool:
     """True when *child_agent* sits below *parent_agent* in the spawn tree (:func:`ancestors`). Identity only — a

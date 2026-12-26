@@ -1,4 +1,4 @@
-"""Read-only, bounded subagent metadata for session chat viewers."""
+"""Read-only, bounded subagent metadata for session chat viewers. Transcripts are read as the child's own chat."""
 import time
 
 from aiohttp import web
@@ -53,6 +53,17 @@ def record_subagent_event(adapter, session_id, event_type, tool_name=None, **fie
     return event, _metadata(record)
 
 
+def _stored_children(db, session_ids):
+    """Finished runs outlive the process that watched them; how one ended is not on its row, only that it did."""
+    from agent.subagents.progress import task_of_message
+    return {child["subagent_id"] or child["id"]: _metadata({
+        "subagent_id": child["subagent_id"] or child["id"], "goal": task_of_message(child["task"] or "").strip(),
+        "status": "ended", "model": child["model"], "child_session_id": child["id"],
+        "tool_count": child["tool_call_count"], "started_at": child["started_at"],
+        "elapsed_seconds": (child["ended_at"] or child["started_at"]) - child["started_at"],
+    }) for child in db.list_children(session_ids, 50)}
+
+
 async def handle_get_session_subagents(request, *, adapter):
     auth_error = adapter._check_auth(request)
     if auth_error is not None:
@@ -68,9 +79,11 @@ async def handle_get_session_subagents(request, *, adapter):
     # Reuse the live registry; no extra agents, DB writes or transcript reads.
     from agent.subagents.registry import list_active_subagents
     cache = getattr(adapter, "_subagent_snapshots", {})
-    rows = {}
-    for ancestor in _lineage_ids(db, session_id):
-        rows.update(cache.get(ancestor, {}))
+    lineage = _lineage_ids(db, session_id)
+    rows = _stored_children(db, lineage)
+    for ancestor in lineage:
+        for sid, record in cache.get(ancestor, {}).items():
+            rows[sid] = {**rows.get(sid, {}), **record}
     for record in list_active_subagents():
         owner = record.get("owner_agent_session_id")
         if owner and _resolve_live_session_id(db, owner) == session_id:

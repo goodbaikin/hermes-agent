@@ -11,6 +11,7 @@ from typing import Any, Optional
 
 from aiohttp import web
 
+from api_server.handlers.session_child import adopt_child
 from api_server.handlers.session_steer import SteerInbox
 from api_server.handlers.sessions import _resolve_live_session_id
 from api_server.media import render_assistant_media
@@ -128,6 +129,9 @@ async def handle_session_chat(
         logger.debug("[chat] Received %d attachment(s): %s",
                      len(raw_attachments_sync),
                      [(a.get("name"), a.get("contentType"), len(a.get("content", "") or a.get("base64", "") or "")) for a in raw_attachments_sync if isinstance(a, dict)])
+    session, refusal = await adopt_child(db, session)
+    if refusal is not None:
+        return refusal
     user_content, persist_text = build_user_content(message, raw_attachments_sync)
     if isinstance(user_content, list):
         logger.debug("[chat] Built multimodal content with %d parts", len(user_content))
@@ -259,6 +263,10 @@ async def handle_session_chat_stream(
     if session is None:
         db.ensure_session(session_id, source="web")
         session = normalize_session_record(db.get_session(session_id)) or {"id": session_id, "title": None}
+
+    session, refusal = await adopt_child(db, session)
+    if refusal is not None:
+        return refusal
 
     # Build multimodal content if image attachments are present
     raw_attachments = body.get("attachments")

@@ -152,6 +152,11 @@ async def handle_session_execution(request, *, server):
             (request_id is not None and not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", request_id))):
         return web.json_response({"error": "Invalid run_id or request_id"}, status=400)
     db = server._get_session_db()
+    if request.method == "POST":
+        from api_server.handlers.session_child import control_running_child
+        handled = await control_running_child(request, _resolve_live_session_id(db, request.match_info["session_id"]))
+        if handled is not None:
+            return handled
     run = _find_execution(server, db, request.match_info["session_id"], run_id, request_id)
     if run is None:
         return web.json_response({"error": "Run not found"}, status=404)

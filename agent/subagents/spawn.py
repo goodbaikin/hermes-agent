@@ -53,6 +53,7 @@ from agent.subagents.registry import (
 )
 from tools.delegate_tool_tasks import (
     _MAX_TASK_IMAGES, _coerce_task_images, _coerce_task_schemas, _normalize_task_images, _normalize_task_list,
+    _resolve_task_worktrees,
 )
 from agent.subagents.resumable import refused_start
 from agent.subagents.tuning import pin_child_service_tier
@@ -546,7 +547,7 @@ def _build_children(
     task_list: list[dict[str, Any]], task_schemas: list[Optional[dict[str, Any]]], routes: list[Any], *,
     top_role: str, max_iterations: int, parent_agent,
     live_deleg_id: Optional[str], live_writers: list, task_images: Optional[list[Optional[list[str]]]] = None,
-    rebuild: Optional[list[dict[str, Any]]] = None,
+    rebuild: Optional[list[dict[str, Any]]] = None, task_worktrees: Optional[list[Optional[str]]] = None,
 ) -> tuple[list[tuple], Optional[str]]:
     """Build every child on the main thread (construction is not thread-safe), each on its task's route;
     ``(children, None)`` or ``([], error)`` on an explicit-pin preflight failure. ``rebuild`` (action='continue')
@@ -584,6 +585,8 @@ def _build_children(
             if _t_images:
                 with _quiet("Could not attach images to child %d", i):
                     child._delegate_images = _t_images
+            if task_worktrees and task_worktrees[i]:
+                child._delegate_worktree_repo = task_worktrees[i]
             # Tee progress events into the live transcript (wrapper keeps the
             # _flush contract and swallows writer failures).
             _writer = live_writers[i] if i < len(live_writers) else None
@@ -725,6 +728,8 @@ def _spawn(goal, context, tasks, max_iterations, role, background, output_schema
     if not err:
         task_images, err = _coerce_task_images(task_list, images)
     if not err:
+        task_worktrees, err = _resolve_task_worktrees(task_list)
+    if not err:
         # One route per task from the active delegation provider (delegation.backend), or from credentials_cfg
         # (internal callers only, e.g. /review → auxiliary.review: a per-call routing owner shaped like the
         # delegation section, kept together with its fallback policy through child construction). Explicit-pin
@@ -772,7 +777,7 @@ def _spawn(goal, context, tasks, max_iterations, role, background, output_schema
 
     children, err = _build_children(
         task_list, task_schemas, routes, top_role=top_role, max_iterations=default_max_iter, parent_agent=parent_agent,
-        live_deleg_id=live_deleg_id, live_writers=live_writers, task_images=task_images,
+        live_deleg_id=live_deleg_id, live_writers=live_writers, task_images=task_images, task_worktrees=task_worktrees,
     )
     if err:
         return tool_error(err)

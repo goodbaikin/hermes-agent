@@ -48,6 +48,10 @@
               "properties": {},
               "required": [],
               "type": "object"
+            },
+            "worktree": {
+              "description": "Path of a git repository. Gives this child its own checkout of it on a new branch, started from the last commit; the result names the branch to review and merge. Set it when several children change the same repository.",
+              "type": "string"
             }
           },
           "required": [

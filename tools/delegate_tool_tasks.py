@@ -6,6 +6,8 @@ import json
 import re
 from typing import Any, Dict, List, Optional
 
+from agent.subagents.worktree import local_backend_active, resolve_repo_root
+
 # Placeholder shapes for batch goal validation: bare 'TODO' / 'task N' labels, or unexpanded template markers. The
 # marker regex is deliberately NARROW — only snake_case / space-separated placeholder identifiers (`<feature_name>`,
 # `{file path}`, `<FEATURE-NAME>`), the shape LLM templates leave behind. Bare single-word brackets must never be
@@ -120,6 +122,21 @@ def _coerce_task_schemas(
             return [], f"Task {i} output_schema invalid: {schema_err}"
         task_schemas.append(coerced_schema)
     return task_schemas, None
+
+def _resolve_task_worktrees(task_list: Optional[list[dict[str, Any]]]) -> tuple[list[Optional[str]], Optional[str]]:
+    """Each task's ``worktree`` as a repository root; one that is no local git repository fails the call before
+    any child spawns, since its siblings would otherwise edit the same checkout."""
+    roots: list[Optional[str]] = []
+    for i, task in enumerate(task_list or []):
+        path = task.get("worktree")
+        if not path:
+            roots.append(None)
+            continue
+        root = resolve_repo_root(path) if isinstance(path, str) and local_backend_active() else None
+        if root is None:
+            return [], f"Task {i} 'worktree' must be the path of a git repository on this host, got {path!r}."
+        roots.append(root)
+    return roots, None
 
 # Per-task image ceiling: enough for screenshots/mocks while keeping the child's first request small.
 _MAX_TASK_IMAGES = 8
