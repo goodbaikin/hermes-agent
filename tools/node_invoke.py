@@ -120,7 +120,7 @@ def _execute_local(command: str, params: dict[str, Any]) -> str:
         try:
             # terminal.exec carries a shell command line by design, as the remote node runs it.
             proc = subprocess.run(  # noqa: S602
-                params.get("cmd", ""), shell=True, capture_output=True, text=True, check=False,
+                params.get("cmd", ""), shell=True, stdin=subprocess.DEVNULL, capture_output=True, text=True, check=False,
                 cwd=params.get("cwd") or None, env=build_subprocess_env(),
                 timeout=int(params.get("timeoutMs") or 300000) / 1000,
             )

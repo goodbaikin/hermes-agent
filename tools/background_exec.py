@@ -23,13 +23,13 @@ Requires: subprocess, threading, time
 
 import json
 import logging
-import os
 import subprocess
 import threading
 import time
 import uuid
 from typing import Any, Dict, List, Optional
 
+from terminal_backends.local import build_subprocess_env
 from tools.registry import registry
 
 logger = logging.getLogger(__name__)
@@ -169,6 +169,7 @@ def background_exec(
 
     # Build subprocess
     popen_kwargs = {
+        "env": build_subprocess_env(extra=env),
         "stdout": subprocess.PIPE,
         "stderr": subprocess.PIPE,
         "text": True,
@@ -176,12 +177,8 @@ def background_exec(
     }
     if workdir:
         popen_kwargs["cwd"] = workdir
-    if env:
-        merged_env = os.environ.copy()
-        merged_env.update(env)
-        popen_kwargs["env"] = merged_env
 
-    proc = subprocess.Popen(command, **popen_kwargs)
+    proc = subprocess.Popen(command, stdin=subprocess.DEVNULL, **popen_kwargs)
 
     if background:
         # Immediate background
