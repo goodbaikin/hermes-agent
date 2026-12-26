@@ -30,10 +30,14 @@ def _get_workspace_mode() -> str:
     the config cache (refreshed when the file changes) instead of parsing the file."""
     try:
         from hermes_cli.config import load_config_readonly
+        from hermes_cli.config_backend import config_exists
+        from hermes_constants import get_hermes_home
 
-        return load_config_readonly().get("workspace_mode", "extend")
+        if config_exists(get_hermes_home() / "config.yaml"):  # loading would create a missing home
+            return load_config_readonly().get("workspace_mode", "extend")
     except Exception:
-        return "extend"
+        logger.warning("workspace_mode could not be read; tools run on this host", exc_info=True)
+    return "extend"
 
 
 def _resolve_workspace() -> Optional[str]:
