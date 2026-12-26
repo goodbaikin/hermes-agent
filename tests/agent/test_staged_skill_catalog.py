@@ -1,5 +1,6 @@
 """Staged catalogs preserve discovery and a session's cached prompt bytes."""
 import json
+from contextlib import closing
 from types import SimpleNamespace
 
 import pytest
@@ -70,7 +71,7 @@ def test_profile_config_routes_discovery_and_separates_caches(home, categories):
 def test_updated_tools_and_new_catalog_do_not_mutate_restored_session(home):
     (home / "config.yaml").write_text("skills:\n  catalog_mode: discovery\n  compact_categories: [media]\n")
     path = write_skill(home, "media/audio", "song", "Old melody")
-    with SessionDB(db_path=home / "state.db") as db:
+    with closing(SessionDB(db_path=home / "state.db")) as db:
         agent = SimpleNamespace(platform="cli", model="test", provider="test", session_id="staged",
                                 valid_tool_names={"skills_list", "skill_view"}, _session_db=db,
                                 _use_prompt_caching=False, _bot_mode_protocol=False)

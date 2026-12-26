@@ -7,8 +7,8 @@ from types import SimpleNamespace
 import pytest
 
 
-@pytest.mark.parametrize("model,codex_window", [("gpt-6.2-astra", 272_000), ("gpt-6.2-sol", 500_000)])
-def test_first_party_model_routes_keep_capabilities_and_reasoning(monkeypatch, model, codex_window):
+@pytest.mark.parametrize("model", ["gpt-6.2-astra", "gpt-6.2-sol"])
+def test_first_party_model_routes_keep_capabilities_and_reasoning(monkeypatch, model):
     from agent import models_dev
     from agent.model_metadata import _resolve_codex_oauth_context_length_with_source, has_codex_context_variant
     from agent.reasoning_effort import codex_supported_efforts, is_astra_model
@@ -35,8 +35,8 @@ def test_first_party_model_routes_keep_capabilities_and_reasoning(monkeypatch, m
     monkeypatch.setattr("hermes_cli.codex_models._fetch_models_from_api", lambda *a, **k: [model])
     assert model in get_codex_model_ids(access_token="test-token")
     assert not is_astra_model(model)  # GPT-6 Astra's preview entitlement gate must not hide 6.2.
-    assert has_codex_context_variant(model)  # 860K input accepted live; the base keeps its advertised window.
-    assert _resolve_codex_oauth_context_length_with_source(model) == (codex_window, "fallback")
+    assert has_codex_context_variant(model)  # 860K input accepted live, so the base ID gets the extended window.
+    assert _resolve_codex_oauth_context_length_with_source(model) == (900_000, "fallback")
     assert _resolve_codex_oauth_context_length_with_source(f"{model}-900k") == (900_000, "fallback")
     # Offline, every -900k base resolves inside the verified cap, never the 1.05M direct-API window.
     from agent.model_metadata import _CODEX_900K_ELIGIBLE_BASES

@@ -126,7 +126,7 @@ class TestAstra63MaxAnd900kParity:
 
         monkeypatch.setenv("HERMES_HOME", str(tmp_path))
         assert metadata.is_codex_context_variant("gpt-6.3-astra-900k")
-        assert metadata._resolve_codex_oauth_context_length_with_source("gpt-6.3-astra") == (272_000, "fallback")
+        assert metadata._resolve_codex_oauth_context_length_with_source("gpt-6.3-astra") == (900_000, "fallback")
         assert metadata._resolve_codex_oauth_context_length_with_source("gpt-6.3-astra-900k") == (900_000, "fallback")
 
         monkeypatch.setattr(metadata, "_codex_oauth_context_cache", {})
@@ -140,7 +140,7 @@ class TestAstra63MaxAnd900kParity:
         token = _chatgpt_oauth_token("ctx")
         assert metadata.get_model_context_length(
             "gpt-6.3-astra", provider="openai-codex", base_url=CODEX_URL, api_key=token,
-        ) == 272_000
+        ) == 872_000
         assert metadata.get_model_context_length(
             "gpt-6.3-astra-900k", provider="openai-codex", base_url=CODEX_URL, api_key=token,
         ) == 872_000
