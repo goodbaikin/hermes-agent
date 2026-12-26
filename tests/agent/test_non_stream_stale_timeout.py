@@ -90,6 +90,19 @@ providers:
     assert agent._compute_non_stream_stale_timeout({"input": "hi"}) == 1800.0
 
 
+def test_unreadable_env_value_is_ignored_instead_of_failing_every_call(monkeypatch, tmp_path):
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path))
+    _write_config(tmp_path, "")
+    agent = _make_agent(tmp_path)
+    monkeypatch.delenv("HERMES_API_CALL_STALE_TIMEOUT", raising=False)
+    unset = agent._resolved_api_call_stale_timeout_base(), agent._stale_timeout_is_explicit()
+    monkeypatch.setenv("HERMES_API_CALL_STALE_TIMEOUT", "120s")
+    assert (agent._resolved_api_call_stale_timeout_base(), agent._stale_timeout_is_explicit()) == unset
+    monkeypatch.setenv("HERMES_API_CALL_STALE_TIMEOUT", "120")
+    assert agent._resolved_api_call_stale_timeout_base() == (120.0, False)
+    assert agent._stale_timeout_is_explicit()
+
+
 # ── openai-codex gateway-scale stale floor ────────────────────────────────
 
 

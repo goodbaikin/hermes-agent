@@ -597,9 +597,9 @@ class AIAgent(
         cfg = get_provider_stale_timeout(provider, model)
         if cfg is not None:
             return cfg, False
-        env_timeout = os.getenv("HERMES_API_CALL_STALE_TIMEOUT")
-        if env_timeout is not None:
-            return float(env_timeout), False
+        env_timeout = env_float("HERMES_API_CALL_STALE_TIMEOUT", -1.0)
+        if env_timeout != -1.0:
+            return env_timeout, False
         # Reasoning-model floor (cloud gateways idle-kill mid-think); not "implicit" so the local-endpoint
         # short-circuit does not disable stale detection here.
         from agent.reasoning_timeouts import get_reasoning_stale_timeout_floor
@@ -639,7 +639,7 @@ class AIAgent(
         """True when the user explicitly configured the stale timeout (config or env var); implicit values
         (reasoning floors, the 90s default) yield to the run-budget cap, explicit ones never do."""
         return (get_provider_stale_timeout(self.provider, self.model) is not None
-                or os.getenv("HERMES_API_CALL_STALE_TIMEOUT") is not None)
+                or env_float("HERMES_API_CALL_STALE_TIMEOUT", -1.0) != -1.0)
 
     def _codex_silent_hang_hint(self, model: Optional[str] = None) -> Optional[str]:
         """Actionable hint when the request matches a known Codex silent-reject shape (currently the ``gpt-5.5``
