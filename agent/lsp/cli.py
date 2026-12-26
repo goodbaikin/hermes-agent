@@ -79,6 +79,8 @@ def _status_for(server_id: str) -> str:
     if custom is not None:  # no install recipe: installed iff the configured command resolves
         return "installed" if _resolved_command(server_id, custom) else "manual-only"
     status = detect_status(_recipe_pkg_for(server_id))
+    if server_id == "powershell":  # its recipe finds only pwsh; the PowerShellEditorServices bundle is needed too
+        return "installed" if _resolved_command(server_id) else "manual-only"
     # A server with alternative binaries (emmylua_ls for Lua) is installed when any of them resolves.
     return "installed" if status != "installed" and _resolved_command(server_id) else status
 
@@ -196,7 +198,9 @@ def _cmd_restart() -> int:
 
 def _cmd_which(server_id: str) -> int:
     from agent.lsp.install import INSTALL_RECIPES, _existing_binary
-    resolved = _existing_binary((INSTALL_RECIPES.get(server_id) or {}).get("bin", server_id)) or _resolved_command(server_id)
+    server = next((s for s in _all_servers() if s.server_id == server_id), None)
+    resolved = (_existing_binary((INSTALL_RECIPES.get(server_id) or {}).get("bin", server_id))
+                or _resolved_command(server_id, server))
     if resolved:
         sys.stdout.write(resolved + "\n")
         return 0

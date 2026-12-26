@@ -45,6 +45,18 @@ def test_spawn_builds_command_with_bundle_via_env(monkeypatch, tmp_path):
 
 
 
+def test_status_needs_the_bundle_and_not_only_pwsh(monkeypatch, tmp_path):
+    from agent.lsp import cli, install
+
+    monkeypatch.setattr(srv, "_which", lambda *names: "/usr/bin/pwsh")
+    monkeypatch.setattr(install, "_existing_binary", lambda name: "/usr/bin/pwsh")
+    monkeypatch.setenv("HERMES_HOME", str(tmp_path / "hermes_home"))
+    monkeypatch.delenv("PSES_BUNDLE_PATH", raising=False)
+    assert cli._status_for("powershell") == "manual-only"
+    monkeypatch.setenv("PSES_BUNDLE_PATH", _make_fake_bundle(tmp_path))
+    assert cli._status_for("powershell") == "installed"
+
+
 def test_bundle_path_init_override_not_leaked_into_init_options(monkeypatch, tmp_path):
     monkeypatch.setattr(srv, "_which", lambda *names: "/usr/bin/pwsh")
     monkeypatch.setenv("HERMES_HOME", str(tmp_path / "hermes_home"))
