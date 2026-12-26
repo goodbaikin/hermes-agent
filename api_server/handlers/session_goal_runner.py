@@ -18,6 +18,7 @@ class SessionGoalRun:
         self.stop = threading.Event()
         self.stop_reason = "interrupted"
         self.clear_requested = False
+        self.inbox = None  # SteerInbox of the run, set by the chat handler
 
     def rotate(self, session_id):
         with _LOCK:
@@ -84,6 +85,8 @@ class SessionGoalRun:
             if self.stop.is_set():
                 return None
             while manager.is_active() and manager.is_waiting():
+                if self.inbox is not None and self.inbox.waiting:
+                    return None  # the user wrote meanwhile: the caller runs that as the next turn
                 if self.stop.wait(1):
                     self.pause(self.stop_reason)
                     manager = _goal_manager(self.session_id)

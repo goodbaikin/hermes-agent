@@ -11,6 +11,7 @@ from typing import Any, Optional
 
 from aiohttp import web
 
+from api_server.handlers.session_steer import SteerInbox
 from api_server.handlers.sessions import _resolve_live_session_id
 from api_server.media import render_assistant_media
 from api_server.session_store import attach_session_db
@@ -316,7 +317,10 @@ async def handle_session_chat_stream(
 
     run_id = f"run_{uuid.uuid4().hex}"
 
+    inbox = SteerInbox(lambda event, payload: _queue_event(event, {"session_id": session_id, "run_id": run_id, **payload}))
+
     def _on_delta(delta):
+        inbox.note_progress()
         if delta and delta != "":
             _queue_event(
                 "assistant.delta",
@@ -324,6 +328,7 @@ async def handle_session_chat_stream(
             )
 
     def _on_reasoning(delta):
+        inbox.note_progress()
         if delta:
             _queue_event("reasoning.delta", {
                 "session_id": session_id, "run_id": run_id,
@@ -332,6 +337,7 @@ async def handle_session_chat_stream(
 
     def _on_tool_start(tool_call_id, function_name, function_args):
         from agent.display import build_tool_preview
+        inbox.note_progress()
         _queue_event("tool.started", {
             "session_id": session_id,
             "run_id": run_id,
@@ -436,6 +442,7 @@ async def handle_session_chat_stream(
                 )
                 attach_session_db(agent, db)
                 agent_ref[0] = agent
+                inbox.attach(agent)
                 if register_active_session_agent is not None:
                     try:
                         register_active_session_agent(session_id, agent)
@@ -470,7 +477,11 @@ async def handle_session_chat_stream(
                             loop.call_soon_threadsafe(register_active_session_task, actual_id, agent_task)
                         if register_active_session_agent is not None:
                             register_active_session_agent(actual_id, agent)
-                    prompt = goal_run.next_prompt(result, _queue_event)
+                    may_continue = not (goal_run.stop.is_set() or result.get("interrupted") or result.get("failed"))
+                    steer = inbox.take() if may_continue else None
+                    prompt = steer or goal_run.next_prompt(result, _queue_event)
+                    if not prompt and may_continue and not goal_run.stop.is_set():
+                        prompt = steer = inbox.take(closing=True)
                     if not prompt or goal_run.stop.is_set():
                         if goal_run.stop.is_set():
                             result = {**result, "completed": False, "interrupted": True}
@@ -488,7 +499,8 @@ async def handle_session_chat_stream(
                     })
                     assistant_message_id = f"msg_asst_{uuid.uuid4().hex}"
                     completed_tool_call_ids.clear()
-                    _queue_event("goal.continuing", {"session_id": session_id, "run_id": run_id})
+                    if not steer:
+                        _queue_event("goal.continuing", {"session_id": session_id, "run_id": run_id})
                     _queue_event("message.started", {
                         "session_id": session_id, "run_id": run_id,
                         "message": {"id": assistant_message_id, "role": "assistant"},
@@ -504,12 +516,15 @@ async def handle_session_chat_stream(
         except Exception:
             goal_run.pause("agent run failed")
             raise
+        finally:
+            inbox.close()
 
     from api_server.handlers.session_goal_runner import claim_session_run
 
     goal_run = claim_session_run(db, session_id)
     if goal_run is None:
         return web.json_response({"error": "Session is actively running"}, status=409)
+    goal_run.inbox = inbox
 
     sse_headers = {
         "Content-Type": "text/event-stream",

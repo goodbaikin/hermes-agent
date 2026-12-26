@@ -128,6 +128,21 @@ def _find_execution(server, db, session_id, run_id, request_id=None):
     return None
 
 
+async def _steer(request, run):
+    """Give the running turn a message without stopping it; 409 when the run no longer takes input."""
+    try:
+        text = (await request.json())["text"]
+    except (ValueError, KeyError, TypeError):
+        text = None
+    if not isinstance(text, str) or not text.strip():
+        return web.json_response({"error": "Missing or invalid 'text' field"}, status=400)
+    # Off the event loop: an agent backed by an external runtime may wait for its acknowledgement.
+    steer_id = await asyncio.to_thread(run.lease.inbox.add, text.strip())
+    if steer_id is None:
+        return web.json_response({"error": "not_running"}, status=409)
+    return web.json_response({"steer_id": steer_id, "run_id": run.run_id})
+
+
 async def handle_session_execution(request, *, server):
     auth_error = server._check_auth(request)
     if auth_error:
@@ -140,6 +155,8 @@ async def handle_session_execution(request, *, server):
     run = _find_execution(server, db, request.match_info["session_id"], run_id, request_id)
     if run is None:
         return web.json_response({"error": "Run not found"}, status=404)
+    if request.path.endswith("/run/steer"):
+        return await _steer(request, run)
     if request.method == "POST":
         if run.finished_at is None:
             await server._stop_active_session(run.session_id, reason="Session run stopped via API", wait_timeout=0.1)

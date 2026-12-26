@@ -1055,6 +1055,11 @@ class StandaloneAPIServer:
         from api_server.handlers.session_execution import handle_session_execution
         return await handle_session_execution(request, server=self)
 
+    async def _handle_session_edits(self, request):
+        from api_server.handlers.session_edits import handle_session_edits
+        return await handle_session_edits(
+            request, check_auth=self._check_auth, ensure_session_db=self._ensure_session_db)
+
     async def _handle_get_memory(self, request: "web.Request") -> "web.Response":
         """GET /api/memory -- read current memory state."""
         from api_server.handlers.memory import handle_get_memory
@@ -1731,6 +1736,8 @@ class StandaloneAPIServer:
             self._app.router.add_get("/api/sessions/{session_id}/run", self._handle_session_execution)
             self._app.router.add_get("/api/sessions/{session_id}/run/events", self._handle_session_execution)
             self._app.router.add_post("/api/sessions/{session_id}/run/stop", self._handle_session_execution)
+            self._app.router.add_post("/api/sessions/{session_id}/run/steer", self._handle_session_execution)
+            self._app.router.add_get("/api/sessions/{session_id}/edits", self._handle_session_edits)
             self._app.router.add_get("/api/memory", self._handle_get_memory)
             self._app.router.add_post("/api/memory", self._handle_add_memory)
             self._app.router.add_patch("/api/memory", self._handle_replace_memory)
