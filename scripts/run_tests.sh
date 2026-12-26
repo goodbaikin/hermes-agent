@@ -249,6 +249,12 @@ else
   fi
 fi
 
+# Tests start `uv` from PATH. CI has the pinned one there; a developer's own (~/.local/bin/uv)
+# can be another version, whose behaviour and messages differ. Windows CI already has the pin.
+_uv_dir="$(cd "$REPO_ROOT" && "$PYTHON" -c 'from pm._uv import _toolchain
+found = _toolchain(realize=False)
+print(found[0].parent if found else "")' 2>/dev/null || :)"
+case "$_uv_dir" in /*) PATH="$_uv_dir:$PATH" ;; esac
 
 # ── Live-gateway plugin (computed before we drop env) ───────────────────────
 EXTRA_PYTHONPATH=""

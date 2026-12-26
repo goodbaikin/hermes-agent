@@ -26,9 +26,9 @@ ABSENT = "hermes-nix-absent-dist>=1"
 
 
 def _nix_package(tmp_path, monkeypatch, isolated_python, import_path=None) -> Path:
-    """The Nix layout: the executing tree carries no stamp, lockfile or project file of its own
-    that PM may use; the wrapper's HERMES_INSTALL_ROOT names the directory holding the stamp,
-    which names the package's PM runtime and the import path its build closed over (by default
+    """The Nix layout: PM uses no stamp, lockfile or project file of the executing tree (an installed
+    checkout that runs these tests does have a stamp); the wrapper's HERMES_INSTALL_ROOT names the
+    directory holding the stamp, which names the package's PM runtime and the import path its build closed over (by default
     this interpreter's, where ``packaging`` lives)."""
     import sys
 
@@ -44,7 +44,7 @@ def _nix_package(tmp_path, monkeypatch, isolated_python, import_path=None) -> Pa
         {"distribution": "nix", "baseVersion": "1.2.3", "pmRuntime": str(runtime), "pythonPath": path}), encoding="utf-8")
     monkeypatch.setenv("HERMES_INSTALL_ROOT", str(share))
     executing = Path(paths.__file__).resolve().parent.parent
-    assert paths.repo_root() == executing and not (executing / "install-stamp.json").exists()
+    assert paths.repo_root() == executing
     return executing
 
 

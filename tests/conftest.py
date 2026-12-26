@@ -365,6 +365,13 @@ def _hermetic_environment(tmp_path, tmp_path_factory, monkeypatch):
     monkeypatch.setattr(
         hermes_constants, "_get_platform_default_hermes_home", isolated_platform_default
     )
+    # A default install checks the repo out inside the real home, whose dependency state would then name that
+    # home as this checkout's owner (and its tool store as this test's). On CI nobody owns the checkout.
+    from pm import environments
+
+    owning_home_root = environments.owning_home_root
+    monkeypatch.setattr(environments, "owning_home_root", lambda root: (
+        None if Path(root).resolve() == PROJECT_ROOT.resolve() else owning_home_root(root)))
     fake_hermes_home = tmp_path / "hermes_test"
     fake_hermes_home.mkdir()
     (fake_hermes_home / "sessions").mkdir()

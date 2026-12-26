@@ -23,6 +23,13 @@ def _pm_generation_dirs(prefixes) -> set[Path]:
     return found
 
 
+def _pinned_uv_dirs() -> set[Path]:
+    """The PM store entry (``<store>/uv-<version>-<target>``) of the ``uv`` on PATH."""
+    uv = shutil.which("uv")
+    entry = Path(uv).resolve().parent if uv else None
+    return {entry} if entry is not None and entry.name.startswith("uv-") else set()
+
+
 _INTERPRETER_PREFIXES = tuple({
     Path(p).resolve() for p in (sys.prefix, sys.base_prefix, sys.exec_prefix, sys.base_exec_prefix)
 } | {
@@ -37,6 +44,10 @@ _INTERPRETER_PREFIXES = tuple({
     # <venv>/../hermes_cli/main.py to find the checkout owning its venv (update_owning_install).
     *_pm_generation_dirs((sys.prefix, sys.exec_prefix)),
 } | {
+    # scripts/run_tests.sh puts the pinned uv on PATH from the same store as the interpreter; tests of
+    # the installer copy that executable into stores of their own.
+    *_pinned_uv_dirs(),
+} | {
     # The default install checks the repo out INSIDE the home (install.sh:
     # INSTALL_DIR=$HERMES_HOME/hermes-agent). Reading test data, sources for tracebacks, or the
     # checkout's own .venv is not Hermes state; without this every run from a default install
@@ -48,6 +59,9 @@ _INTERPRETER_PREFIXES = tuple({
 # resolve once at import, as before: they are fixed for the process lifetime.
 _normcase = os.path.normcase
 _INTERPRETER_PREFIX_STRS = tuple(_normcase(os.fspath(p)) for p in _INTERPRETER_PREFIXES)
+# Starting Hermes looks for a sealed payload's manifest beside the checkout (pm.environments._payload_manifest).
+# In a default install that is a path in the home itself. Reading it is allowed, changing it is not.
+_PAYLOAD_MANIFEST = _normcase(os.fspath(Path(__file__).resolve().parents[2] / "manifest.json"))
 
 
 def _within(path: str, prefix: str) -> bool:
@@ -96,7 +110,8 @@ class HomeIOGuard:
             # /proc/<pid>/fd/N is descriptor inspection (deleted-WAL holder scans stat the magic
             # link to compare inode identity); resolving it names whatever file that fd holds,
             # which is not I/O against the home.
-            if metadata and (absolute == "/proc" or absolute.startswith("/proc" + os.sep)):
+            if (absolute == _PAYLOAD_MANIFEST and not destructive) or (
+                    metadata and (absolute == "/proc" or absolute.startswith("/proc" + os.sep))):
                 return
             resolved = self._refuse_installed_app_change(value, absolute) if destructive else None
             roots = tuple(_normcase(os.fspath(r)) for r in self.roots())

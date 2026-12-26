@@ -216,6 +216,40 @@ def test_checkout_inside_a_guarded_root_is_not_hermes_state():
         guard.check(PROJECT_ROOT.parent / "config.yaml")
 
 
+def test_guard_allows_only_reading_the_payload_manifest_beside_the_checkout():
+    """Importing run_agent from a default install probes ``<home>/manifest.json``."""
+    from tests.home_io_guard import HomeIOGuard
+
+    guard = HomeIOGuard(lambda: [PROJECT_ROOT.parent])
+    guard.check(PROJECT_ROOT.parent / "manifest.json")
+    with pytest.raises(AssertionError, match="REAL hermes home"):
+        guard.check(PROJECT_ROOT.parent / "manifest.json", destructive=True)
+    with pytest.raises(AssertionError, match="REAL hermes home"):
+        guard.check(PROJECT_ROOT.parent / "config.yaml")
+
+
+def test_pinned_uv_on_path_is_tooling_but_a_developers_own_is_not(tmp_path, monkeypatch):
+    from tests.home_io_guard import _pinned_uv_dirs
+
+    name = "uv.exe" if os.name == "nt" else "uv"
+    pinned, own = tmp_path / "tools" / "uv-1.2.3-linux-x64", tmp_path / "bin"
+    for directory in (pinned, own):
+        directory.mkdir(parents=True)
+        (directory / name).touch(mode=0o755)
+    monkeypatch.setenv("PATH", str(pinned))
+    assert _pinned_uv_dirs() == {pinned.resolve()}
+    monkeypatch.setenv("PATH", str(own))
+    assert _pinned_uv_dirs() == set()
+
+
+def test_this_checkout_uses_the_tests_own_tool_store():
+    """Never the store of the real home a default install's checkout sits in."""
+    from hermes_constants import get_default_hermes_root
+    from pm.environments import store_root
+
+    assert store_root(PROJECT_ROOT) == get_default_hermes_root() / "tools"
+
+
 @pytest.mark.parametrize("kind", ["environments", "test-environment"])
 def test_pm_generation_dir_around_the_running_venv_is_the_interpreter(tmp_path, kind):
     """scripts/run_tests.sh runs ``<home>/installs/<key>/<kind>/<gen>/venv`` with HOME pointed at the
